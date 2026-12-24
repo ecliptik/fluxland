@@ -736,7 +736,7 @@ test_tablet = executable(
   'test_tablet',
   files('test_tablet.c'),
   include_directories: test_inc,
-  dependencies: [wlroots],
+  dependencies: [wlroots, math],
   install: false,
 )
 test('tablet', test_tablet)
