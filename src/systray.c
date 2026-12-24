@@ -16,6 +16,7 @@
 #include <cairo.h>
 #include <drm_fourcc.h>
 #include <errno.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -581,6 +582,26 @@ handle_name_owner_changed(sd_bus_message *msg, void *userdata,
 
 /* --- wl_event_loop integration --- */
 
+/* Re-arm the bus fd for exactly what sd-bus wants right now. Wake for
+ * writable only while there is output queued: a socket is nearly always
+ * writable, so watching it unconditionally would wake the event loop
+ * without end and burn a full core on an idle tray.
+ */
+static void
+systray_update_bus_events(struct wm_systray *systray)
+{
+	if (!systray->bus_event) {
+		return;
+	}
+
+	int events = sd_bus_get_events(systray->bus);
+	uint32_t want = WL_EVENT_READABLE | WL_EVENT_HANGUP | WL_EVENT_ERROR;
+	if (events > 0 && (events & POLLOUT)) {
+		want |= WL_EVENT_WRITABLE;
+	}
+	wl_event_source_fd_update(systray->bus_event, want);
+}
+
 static int
 bus_dispatch(int fd, uint32_t mask, void *data)
 {
@@ -596,6 +617,8 @@ bus_dispatch(int fd, uint32_t mask, void *data)
 		wlr_log(WLR_ERROR, "systray: sd_bus_process failed: %s",
 			strerror(-r));
 	}
+
+	systray_update_bus_events(systray);
 
 	return 0;
 }
@@ -672,6 +695,10 @@ wm_systray_create(struct wm_server *server)
 			WL_EVENT_READABLE | WL_EVENT_WRITABLE |
 			WL_EVENT_HANGUP | WL_EVENT_ERROR,
 			bus_dispatch, systray);
+		/* Right-size the mask at once; the queued name request and
+		 * match rule still need their first write, so sd-bus
+		 * reports POLLOUT here and the initial wake is kept */
+		systray_update_bus_events(systray);
 	}
 
 	/* Create scene tree in layer_top (same parent as toolbar) */
@@ -820,6 +847,9 @@ wm_systray_handle_click(struct wm_systray *systray,
 					"ii", 0, 0);
 				wlr_log(WLR_DEBUG, "systray: %s on %s",
 					method, item->bus_name);
+				/* The queued call needs a write, and no
+				 * dispatch is pending to notice it */
+				systray_update_bus_events(systray);
 			}
 			return true;
 		}
