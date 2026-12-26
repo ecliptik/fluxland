@@ -165,6 +165,25 @@ run_for_ms(struct pacing_client *pc, int ms)
 	}
 }
 
+/* Destroy the client's objects: disconnecting does not free their proxies */
+static void
+destroy_objects(struct pacing_client *pc)
+{
+	if (pc->timer)
+		wp_commit_timer_v1_destroy(pc->timer);
+	if (pc->fifo)
+		wp_fifo_v1_destroy(pc->fifo);
+	harness_destroy_toplevel(&pc->client, &pc->toplevel);
+	for (int i = 0; i < MAX_BUFFERS; i++) {
+		if (pc->buffers[i])
+			wl_buffer_destroy(pc->buffers[i]);
+	}
+	if (pc->timing_manager)
+		wp_commit_timing_manager_v1_destroy(pc->timing_manager);
+	if (pc->fifo_manager)
+		wp_fifo_manager_v1_destroy(pc->fifo_manager);
+}
+
 static int
 setup(pid_t *pid, struct pacing_client *pc, const char **socket)
 {
@@ -187,6 +206,7 @@ setup(pid_t *pid, struct pacing_client *pc, const char **socket)
 	wl_registry_destroy(registry);
 	if (!pc->fifo_manager || !pc->timing_manager) {
 		fprintf(stderr, "fifo-v1 or commit-timing-v1 is not advertised\n");
+		destroy_objects(pc);
 		harness_disconnect(&pc->client);
 		harness_stop_compositor(*pid);
 		harness_cleanup();
@@ -198,6 +218,7 @@ setup(pid_t *pid, struct pacing_client *pc, const char **socket)
 static void
 teardown(pid_t pid, struct pacing_client *pc)
 {
+	destroy_objects(pc);
 	harness_disconnect(&pc->client);
 	harness_stop_compositor(pid);
 	harness_cleanup();
@@ -397,9 +418,11 @@ test_second_objects_are_errors(void)
 		TEST_FAIL("setup");
 		return;
 	}
-	wp_fifo_manager_v1_get_fifo(pc.fifo_manager, pc.toplevel.surface);
+	struct wp_fifo_v1 *second_fifo = wp_fifo_manager_v1_get_fifo(
+		pc.fifo_manager, pc.toplevel.surface);
 	harness_roundtrip(&pc.client);
 	bool fifo_error = wl_display_get_error(pc.client.display) == EPROTO;
+	wp_fifo_v1_destroy(second_fifo);
 	teardown(pid, &pc);
 
 	rc = setup(&pid, &pc, &socket);
@@ -407,10 +430,12 @@ test_second_objects_are_errors(void)
 		TEST_FAIL("setup");
 		return;
 	}
-	wp_commit_timing_manager_v1_get_timer(pc.timing_manager,
-		pc.toplevel.surface);
+	struct wp_commit_timer_v1 *second_timer =
+		wp_commit_timing_manager_v1_get_timer(pc.timing_manager,
+			pc.toplevel.surface);
 	harness_roundtrip(&pc.client);
 	bool timer_error = wl_display_get_error(pc.client.display) == EPROTO;
+	wp_commit_timer_v1_destroy(second_timer);
 	teardown(pid, &pc);
 	if (!fifo_error || !timer_error)
 		TEST_FAIL("no protocol error for a second object");
