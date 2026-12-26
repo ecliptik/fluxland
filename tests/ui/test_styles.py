@@ -79,6 +79,11 @@ class TestStyleChangeKeepsFilled:
         bigger = tmp_path / "bigger.style"
         bigger.write_text(open(STYLE_DEFAULT).read() +
                           "\nwindow.borderWidth: 14\nwindow.title.height: 40\n")
+        # Start from the style that is put back at the end: the test config
+        # has none (so the built-in one is used), and an earlier test may
+        # have left another
+        ipc.command(f"SetStyle {STYLE_DEFAULT}")
+        time.sleep(SETTLE)
         windows.open("StyleFill")
         time.sleep(SETTLE)
         ipc.command("Maximize")
