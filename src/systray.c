@@ -1004,7 +1004,7 @@ bus_sync_sources(struct wm_systray *systray)
 		return;
 	int events = sd_bus_get_events(systray->bus);
 	if (events < 0)
-		return;
+		events = POLLIN; /* never leave a stale writable watch */
 	uint32_t mask = WL_EVENT_HANGUP | WL_EVENT_ERROR;
 	if (events & POLLIN)
 		mask |= WL_EVENT_READABLE;

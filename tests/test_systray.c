@@ -10,6 +10,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <assert.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -545,6 +546,8 @@ int sd_bus_call_method_async(sd_bus *bus, sd_bus_slot **slot,
 	(void)bus; (void)slot; (void)destination; (void)path;
 	(void)interface; (void)types;
 	g_sdbus_call_method_async_count++;
+	/* Like the real sd-bus: the queued call makes the bus want write */
+	g_bus_events |= POLLOUT;
 	g_last_async_callback = callback;
 	g_last_async_userdata = userdata;
 	snprintf(g_last_async_member, sizeof(g_last_async_member), "%s",
@@ -713,11 +716,17 @@ wl_event_loop_add_timer(struct wl_event_loop *loop,
 	return NULL;
 }
 
+/* The last idle callback asked for, for a test to run */
+static wl_event_loop_idle_func_t g_idle_func;
+static void *g_idle_data;
+
 static struct wl_event_source *
 wl_event_loop_add_idle(struct wl_event_loop *loop,
 	wl_event_loop_idle_func_t func, void *data)
 {
-	(void)loop; (void)func; (void)data;
+	(void)loop;
+	g_idle_func = func;
+	g_idle_data = data;
 	return NULL;
 }
 
@@ -894,6 +903,11 @@ reset_globals(void)
 	g_token_name = NULL;
 	g_sdbus_reply_method_return_count = 0;
 	g_sdbus_reply_method_errorf_count = 0;
+	g_bus_events = POLLIN;
+	g_bus_timeout = UINT64_MAX;
+	g_fd_mask = 0;
+	g_idle_func = NULL;
+	g_idle_data = NULL;
 }
 
 /*
@@ -1883,11 +1897,32 @@ test_bus_dispatch(void)
 	reset_globals();
 
 	struct wm_systray *systray = make_test_systray();
+	/* Sentinels: the stubs ignore the pointers */
+	systray->bus = (sd_bus *)systray;
+	systray->bus_event = (struct wl_event_source *)systray;
 
 	/* sd_bus_process returns 0 (no more to process) */
 	g_sdbus_process_ret = 0;
 	int ret = bus_dispatch(3, 0, systray);
 	assert(ret == 0);
+	/* Nothing to send: must not wake for a writable socket */
+	assert(g_fd_mask == (WL_EVENT_READABLE | WL_EVENT_HANGUP |
+		WL_EVENT_ERROR));
+	g_bus_events = POLLIN | POLLOUT;
+	bus_dispatch(3, 0, systray);
+	/* Output queued: must wake for writable */
+	assert(g_fd_mask == (WL_EVENT_READABLE | WL_EVENT_WRITABLE |
+		WL_EVENT_HANGUP | WL_EVENT_ERROR));
+	g_bus_events = -EINVAL;
+	bus_dispatch(3, 0, systray);
+	/* Failure to query: fall back to readable, not a stale writable */
+	assert(g_fd_mask == (WL_EVENT_READABLE | WL_EVENT_HANGUP |
+		WL_EVENT_ERROR));
+	g_bus_events = 0;
+	bus_dispatch(3, 0, systray);
+	/* sd-bus wants neither: only the end of the connection */
+	assert(g_fd_mask == (WL_EVENT_HANGUP | WL_EVENT_ERROR));
+	g_bus_events = POLLIN;
 
 	/* sd_bus_process returns error */
 	g_sdbus_process_ret = -1;
@@ -1896,6 +1931,46 @@ test_bus_dispatch(void)
 
 	destroy_test_systray(systray);
 	printf("  PASS: test_bus_dispatch\n");
+}
+
+/*
+ * Test 26b: wm_systray_handle_click queues a method call from the
+ * pointer path, outside any dispatch, and must have the fd mask
+ * re-armed for writable so the message reaches the bus without waiting
+ * for unrelated D-Bus traffic to wake us.
+ */
+static void
+test_handle_click_wakes_write(void)
+{
+	reset_globals();
+
+	struct wm_systray *systray = make_test_systray();
+	struct wm_server server = {0};
+	/* Sentinels: the stubs ignore the pointers */
+	server.wl_event_loop = (struct wl_event_loop *)systray;
+	systray->server = &server;
+	systray->bus = (sd_bus *)systray;
+	systray->bus_event = (struct wl_event_source *)systray;
+
+	add_test_item(systray, ":1.40", true);
+	wm_systray_layout(systray, 0, 0, 200, 24);
+
+	/* A dispatch first settles the mask: idle, no writable wake */
+	bus_dispatch(3, 0, systray);
+	assert(!(g_fd_mask & WL_EVENT_WRITABLE));
+
+	/* Click queues Activate; the async stub marks POLLOUT wanted, and
+	 * the click asks for a sync once the event loop is idle */
+	g_idle_func = NULL;
+	bool hit = wm_systray_handle_click(systray, 10.0, 10.0, 0x110);
+	assert(hit == true);
+	assert(g_idle_func != NULL);
+	g_idle_func(g_idle_data);
+	assert(g_fd_mask == (WL_EVENT_READABLE | WL_EVENT_WRITABLE |
+		WL_EVENT_HANGUP | WL_EVENT_ERROR));
+
+	destroy_test_systray(systray);
+	printf("  PASS: test_handle_click_wakes_write\n");
 }
 
 /*
@@ -2818,6 +2893,7 @@ main(void)
 	test_pixel_buffer_write_reject();
 	test_pixel_buffer_destroy();
 	test_bus_dispatch();
+	test_handle_click_wakes_write();
 	test_systray_destroy_with_items();
 	test_systray_destroy_null();
 	test_handle_get_id_success();
