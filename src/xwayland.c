@@ -531,7 +531,9 @@ read_motif_buttons(struct wm_view *view)
 		return;
 	/* flags, functions, decorations, input mode, status */
 	if (xcb_get_property_value_length(reply) >= 12) {
-		const uint32_t *v = xcb_get_property_value(reply);
+		/* Copied out: the reply's data need not be aligned */
+		uint32_t v[3];
+		memcpy(v, xcb_get_property_value(reply), sizeof(v));
 		bool has_decorations = v[0] & 2;
 		if (has_decorations && !(v[2] & 1)) {
 			view->motif_buttons_set = true;
