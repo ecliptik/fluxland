@@ -12,6 +12,7 @@
  */
 
 #define _POSIX_C_SOURCE 200809L
+#include <math.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_input_device.h>
@@ -38,6 +39,11 @@ struct wm_tablet {
 	struct wm_server *server;
 	struct wlr_tablet_v2_tablet *tablet_v2;
 	struct wlr_tablet *wlr_tablet;
+
+	/* Layout position of the corner of the surface under the tool */
+	double surface_lx, surface_ly;
+	/* Last tilt: an event carries only the axis that changed */
+	double tilt_x, tilt_y;
 
 	struct wl_listener tool_axis;
 	struct wl_listener tool_proximity;
@@ -149,11 +155,18 @@ handle_tool_axis(struct wl_listener *listener, void *data)
 	 * Map tablet coordinates to layout coordinates and warp the
 	 * compositor cursor so that pointer-based window management
 	 * (focus-follows-mouse, menus) works naturally with the stylus.
+	 *
+	 * An axis that did not change is zero in the event, not its last
+	 * value: NAN leaves that coordinate of the cursor where it is.
 	 */
 	if (event->updated_axes &
 	    (WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y)) {
 		wlr_cursor_warp_absolute(server->cursor,
-			&event->tablet->base, event->x, event->y);
+			&event->tablet->base,
+			(event->updated_axes & WLR_TABLET_TOOL_AXIS_X) ?
+				event->x : NAN,
+			(event->updated_axes & WLR_TABLET_TOOL_AXIS_Y) ?
+				event->y : NAN);
 	}
 
 	double lx = server->cursor->x;
@@ -161,7 +174,19 @@ handle_tool_axis(struct wl_listener *listener, void *data)
 
 	double sx, sy;
 	struct wlr_surface *surface = NULL;
-	tablet_view_at(server, lx, ly, &surface, &sx, &sy);
+	if (tool_v2->is_down && tool_v2->focused_surface) {
+		/* A stroke belongs to the surface it began on until the tip
+		 * lifts, wherever it goes (as a pointer's button grab) */
+		surface = tool_v2->focused_surface;
+		sx = lx - tablet->surface_lx;
+		sy = ly - tablet->surface_ly;
+	} else {
+		tablet_view_at(server, lx, ly, &surface, &sx, &sy);
+		if (surface) {
+			tablet->surface_lx = lx - sx;
+			tablet->surface_ly = ly - sy;
+		}
+	}
 
 	if (surface && wlr_surface_accepts_tablet_v2(
 			surface, tablet->tablet_v2)) {
@@ -185,8 +210,12 @@ handle_tool_axis(struct wl_listener *listener, void *data)
 	}
 	if (event->updated_axes &
 	    (WLR_TABLET_TOOL_AXIS_TILT_X | WLR_TABLET_TOOL_AXIS_TILT_Y)) {
+		if (event->updated_axes & WLR_TABLET_TOOL_AXIS_TILT_X)
+			tablet->tilt_x = event->tilt_x;
+		if (event->updated_axes & WLR_TABLET_TOOL_AXIS_TILT_Y)
+			tablet->tilt_y = event->tilt_y;
 		wlr_send_tablet_v2_tablet_tool_tilt(
-			tool_v2, event->tilt_x, event->tilt_y);
+			tool_v2, tablet->tilt_x, tablet->tilt_y);
 	}
 	if (event->updated_axes & WLR_TABLET_TOOL_AXIS_ROTATION) {
 		wlr_send_tablet_v2_tablet_tool_rotation(
@@ -247,6 +276,8 @@ handle_tool_proximity(struct wl_listener *listener, void *data)
 
 	if (surface && wlr_surface_accepts_tablet_v2(
 			surface, tablet->tablet_v2)) {
+		tablet->surface_lx = server->cursor->x - sx;
+		tablet->surface_ly = server->cursor->y - sy;
 		wlr_send_tablet_v2_tablet_tool_proximity_in(
 			tool_v2, tablet->tablet_v2, surface);
 	}
