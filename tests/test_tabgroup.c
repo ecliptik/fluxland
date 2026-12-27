@@ -219,6 +219,11 @@ wm_decoration_update(struct wm_decoration *decoration,
 	g_decoration_update_count++;
 }
 
+static void wm_foreign_toplevel_set_minimized(struct wm_view *view,
+	bool minimized) { (void)view; (void)minimized; }
+static void wm_view_set_minimized_state(struct wm_view *view,
+	bool minimized) { (void)view; (void)minimized; }
+
 static void
 wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
 {

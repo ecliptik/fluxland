@@ -49,6 +49,10 @@ struct wm_ws_transition {
  */
 void wm_workspaces_init(struct wm_server *server, int count);
 
+/* With workspaceMode per-output: show the windows of each output's active
+ * workspace, hide the others */
+void wm_workspace_update_visibility(struct wm_server *server);
+
 /* Show or hide all of a workspace's trees */
 void wm_workspace_set_shown(struct wm_workspace *ws, bool shown);
 

@@ -13,6 +13,7 @@
 #include <wlr/util/log.h>
 
 #include "decoration.h"
+#include "foreign_toplevel.h"
 #include "server.h"
 #include "tabgroup.h"
 #include "view.h"
@@ -71,8 +72,12 @@ set_view_surface_visible(struct wm_view *view, bool visible)
 	 * we simply toggle the entire view scene tree.  The decoration
 	 * engineer will refine this during integration.
 	 */
-	if (visible)
+	/* Hidden by the group, not minimized; or shown */
+	if (view->minimized) {
 		view->minimized = false;
+		wm_foreign_toplevel_set_minimized(view, false);
+		wm_view_set_minimized_state(view, false);
+	}
 	wlr_scene_node_set_enabled(&view->scene_tree->node, visible);
 }
 

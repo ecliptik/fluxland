@@ -1292,6 +1292,7 @@ static void wm_tab_group_activate(struct wm_tab_group *g,
 	g_tab_activate_count++;
 	g_tab_activate_group = g;
 	g_tab_activate_view = v;
+	g->active_view = v;
 }
 
 static bool g_session_locked;
@@ -1305,6 +1306,8 @@ static void wm_atspi_announce_focus(struct wm_atspi_bridge *b,
 	const char *role, const char *name) { (void)b; (void)role; (void)name; }
 
 static void wm_toolbar_update_iconbar(struct wm_toolbar *t) { (void)t; }
+
+static void wm_workspace_update_visibility(struct wm_server *s) { (void)s; }
 
 static struct wm_workspace *
 wm_workspace_get_active(struct wm_server *server)
@@ -2504,6 +2507,7 @@ test_view_deiconify_last_basic(void)
 
 	/* Minimize v0 */
 	test_scene_trees[0].node.enabled = false;
+	test_views[0].minimized = true;
 
 	wm_view_deiconify_last(&test_server);
 
@@ -2534,6 +2538,23 @@ test_view_deiconify_last_none_minimized(void)
 	printf("  PASS: view_deiconify_last_none_minimized\n");
 }
 
+/* A window behind another tab is hidden, not minimized */
+static void
+test_view_deiconify_leaves_tabs(void)
+{
+	init_test_server();
+	setup_mock_view(0, &test_workspace);
+	setup_mock_view(1, &test_workspace);
+	test_scene_trees[1].node.enabled = false;
+
+	wm_view_deiconify_all(&test_server);
+	assert(!test_views[1].scene_tree->node.enabled);
+
+	wl_list_remove(&test_views[0].link);
+	wl_list_remove(&test_views[1].link);
+	printf("  PASS: view_deiconify_leaves_tabs\n");
+}
+
 /* ===== wm_view_deiconify_all tests ===== */
 
 static void
@@ -2546,8 +2567,11 @@ test_view_deiconify_all_basic(void)
 
 	/* Minimize all */
 	test_scene_trees[0].node.enabled = false;
+	test_views[0].minimized = true;
 	test_scene_trees[1].node.enabled = false;
+	test_views[1].minimized = true;
 	test_scene_trees[2].node.enabled = false;
+	test_views[2].minimized = true;
 
 	wm_view_deiconify_all(&test_server);
 
@@ -2579,8 +2603,11 @@ test_view_deiconify_all_workspace_basic(void)
 
 	/* Minimize all */
 	test_scene_trees[0].node.enabled = false;
+	test_views[0].minimized = true;
 	test_scene_trees[1].node.enabled = false;
+	test_views[1].minimized = true;
 	test_scene_trees[2].node.enabled = false;
+	test_views[2].minimized = true;
 
 	wm_view_deiconify_all_workspace(&test_server);
 
@@ -5438,7 +5465,9 @@ test_view_deiconify_all_workspace(void)
 
 	/* Minimize both views */
 	test_views[0].scene_tree->node.enabled = false;
+	test_views[0].minimized = true;
 	test_views[1].scene_tree->node.enabled = false;
+	test_views[1].minimized = true;
 
 	wm_view_deiconify_all_workspace(&test_server);
 
@@ -5621,6 +5650,7 @@ test_cycle_reminimizes_passed_window(void)
 	setup_three_mru();
 	test_config.animate_minimize = false;
 	test_views[1].scene_tree->node.enabled = false; /* minimized */
+	test_views[1].minimized = true;
 	g_kb_modifiers = WLR_MODIFIER_ALT;
 
 	wm_focus_cycle(&test_server, NULL, false);
@@ -6172,6 +6202,7 @@ main(void)
 	/* deiconify */
 	test_view_deiconify_last_basic();
 	test_view_deiconify_last_none_minimized();
+	test_view_deiconify_leaves_tabs();
 	test_view_deiconify_all_basic();
 	test_view_deiconify_all_workspace_basic();
 

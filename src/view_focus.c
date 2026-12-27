@@ -526,6 +526,9 @@ wm_focus_update_for_cursor(struct wm_server *server,
 void
 deiconify_view(struct wm_view *view)
 {
+	/* A window behind another tab is shown in its place */
+	if (view->tab_group && view->tab_group->active_view != view)
+		wm_tab_group_activate(view->tab_group, view);
 	view->minimized = false;
 	wlr_scene_node_set_enabled(&view->scene_tree->node, true);
 	wm_foreign_toplevel_set_minimized(view, false);
@@ -795,10 +798,11 @@ wm_focus_cycle(struct wm_server *server,
 		wm_workspace_switch(server, cand->workspace->index);
 
 	server->focus_user_initiated = true;
-	if (!cand->scene_tree->node.enabled) {
+	bool minimized = cand->minimized;
+	if (!cand->scene_tree->node.enabled || minimized) {
 		deiconify_view(cand);
 		/* Re-iconified if the cycle moves past it */
-		if (held)
+		if (held && minimized)
 			server->focus_cycle.restore_minimized = cand;
 	} else {
 		wm_focus_view(cand, NULL);
@@ -1026,8 +1030,9 @@ wm_view_deiconify(struct wm_server *server, bool all, bool any_workspace,
 	int n = 0;
 	struct wm_view *view;
 	wl_list_for_each(view, &server->views, link) {
-		if (!view->mapped || view->docked ||
-		    view->scene_tree->node.enabled)
+		/* (Not one behind a tab or on another output's workspace,
+		 * which is hidden as well) */
+		if (!view->mapped || view->docked || !view->minimized)
 			continue;
 		if (!any_workspace && view->workspace != ws && !view->sticky)
 			continue;
@@ -1056,6 +1061,7 @@ wm_view_deiconify(struct wm_server *server, bool all, bool any_workspace,
 		wlr_scene_node_set_enabled(&next->scene_tree->node, true);
 		wm_foreign_toplevel_set_minimized(next, false);
 		wm_view_set_minimized_state(next, false);
+		wm_workspace_update_visibility(server);
 		/* Shown here: focused and raised */
 		struct wm_workspace *now = wm_workspace_get_active(server);
 		if (next->sticky || next->workspace == now) {

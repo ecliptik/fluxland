@@ -1569,23 +1569,8 @@ execute_menu_item_now(struct wm_menu *menu, struct wm_menu_item *item,
 			wlr_log(WLR_DEBUG, "%s", "menu: entry view no longer exists");
 			break;
 		}
-		/* Switch to the view's workspace */
-		if (item->command) {
-			int ws_idx;
-			if (safe_atoi(item->command, &ws_idx))
-				wm_workspace_switch(server, ws_idx);
-		}
-		/* De-iconify if minimized */
-		if (!entry->scene_tree->node.enabled) {
-			entry->minimized = false;
-			wlr_scene_node_set_enabled(
-				&entry->scene_tree->node, true);
-			wm_foreign_toplevel_set_minimized(entry, false);
-		}
-		/* Focus and raise */
-		wm_focus_view(entry,
-			wm_view_surface(entry));
-		wm_view_raise(entry);
+		/* Its workspace, its tab, deiconified, focused, raised */
+		wm_view_present(entry);
 		break;
 	}
 

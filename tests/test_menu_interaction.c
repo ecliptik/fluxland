@@ -942,6 +942,8 @@ static void wm_view_set_sticky(struct wm_view *view, bool sticky)
 }
 
 static void wm_view_raise(struct wm_view *view) { (void)view; }
+static struct wm_view *g_presented;
+static void wm_view_present(struct wm_view *view) { g_presented = view; }
 
 static void wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
 {
@@ -3832,8 +3834,8 @@ test_execute_window_entry_iconified(void)
 	wl_list_insert(menu->items.prev, &item->link);
 
 	execute_menu_item(menu, item);
-	/* Should de-iconify: enable node and call foreign_toplevel_set_minimized */
-	assert(view_tree.node.enabled == 1);
+	/* Brought up, wherever it is */
+	assert(g_presented == &target);
 
 	wl_list_remove(&target.link);
 	free(target.title);

@@ -81,6 +81,13 @@ update_views_per_output(struct wm_server *server)
 	}
 }
 
+void
+wm_workspace_update_visibility(struct wm_server *server)
+{
+	if (is_per_output_mode(server))
+		update_views_per_output(server);
+}
+
 /* All of a workspace's trees, by number; false when i is past the last */
 static bool
 workspace_tree(struct wm_workspace *ws, int i, struct wlr_scene_tree **tree)

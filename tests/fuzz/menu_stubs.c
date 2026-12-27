@@ -37,6 +37,8 @@ int style_load(struct wm_style *s, const char *p)
 	{ (void)s; (void)p; return 0; }
 void wm_view_set_sticky(struct wm_view *v, bool s)
 	{ (void)v; (void)s; }
+void wm_view_present(struct wm_view *v)
+	{ (void)v; }
 void wm_view_raise(struct wm_view *v)
 	{ (void)v; }
 void wm_workspace_switch(struct wm_server *s, int i)
