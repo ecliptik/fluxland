@@ -2,7 +2,9 @@
  * test_keymap_startup.c - The init's keyboard layout, from the start
  *
  * What a client is given as keymap right after the compositor started,
- * with session.xkb.* in the init and no Reconfigure.
+ * with session.xkb.* in the init and no Reconfigure.  The headless backend
+ * has no keyboard of its own: it takes the emulated one of a build with
+ * libei, and exits 77 (meson skip) without.
  */
 
 #define _GNU_SOURCE
@@ -18,6 +20,7 @@
 #include "harness.h"
 
 static char *keymap;
+static uint32_t capabilities;
 
 static void
 handle_keymap(void *data, struct wl_keyboard *kb, uint32_t format, int fd,
@@ -64,6 +67,17 @@ static const struct wl_keyboard_listener keyboard_listener = {
 	.repeat_info = handle_repeat_info,
 };
 
+static void
+handle_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
+	{ (void)data; (void)seat; capabilities = caps; }
+static void
+handle_name(void *data, struct wl_seat *seat, const char *name)
+	{ (void)data; (void)seat; (void)name; }
+static const struct wl_seat_listener seat_listener = {
+	.capabilities = handle_capabilities,
+	.name = handle_name,
+};
+
 /* Start with this line in the init: the keymap clients get */
 static void
 start_with(const char *line)
@@ -86,6 +100,15 @@ start_with(const char *line)
 	}
 	struct test_client client = { 0 };
 	assert(harness_connect(&client, socket) == 0 && client.seat);
+	wl_seat_add_listener(client.seat, &seat_listener, NULL);
+	assert(harness_roundtrip(&client) == 0);
+	if (!(capabilities & WL_SEAT_CAPABILITY_KEYBOARD)) {
+		harness_disconnect(&client);
+		harness_stop_compositor(pid);
+		harness_cleanup();
+		printf("SKIP: no keyboard\n");
+		exit(77);
+	}
 	struct wl_keyboard *kb = wl_seat_get_keyboard(client.seat);
 	wl_keyboard_add_listener(kb, &keyboard_listener, NULL);
 	assert(harness_roundtrip(&client) == 0);

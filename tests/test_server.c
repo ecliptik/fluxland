@@ -984,9 +984,11 @@ static struct wm_config *config_create(void)
 	return c;
 }
 
+static bool g_config_loaded;
 static void config_load(struct wm_config *config, const char *path)
 {
 	(void)config; (void)path;
+	g_config_loaded = true;
 }
 
 static void config_destroy(struct wm_config *config)
@@ -1239,7 +1241,10 @@ static void wm_foreign_toplevel_init(struct wm_server *s) { (void)s; }
 static void wm_viewporter_init(struct wm_server *s) { (void)s; }
 static void wm_presentation_init(struct wm_server *s) { (void)s; }
 static void wm_frame_pacing_init(struct wm_server *s) { (void)s; }
-static void wm_input_init(struct wm_server *s) { (void)s; }
+/* The keymap is made in it, from session.xkb.* */
+static bool g_config_before_input;
+static void wm_input_init(struct wm_server *s)
+	{ g_config_before_input = s->config && g_config_loaded; }
 static void wm_input_finish(struct wm_server *s) { (void)s; }
 static void wm_protocols_init(struct wm_server *s) { (void)s; }
 static void wm_protocols_finish(struct wm_server *s) { (void)s; }
@@ -1802,8 +1807,10 @@ test_server_init_success(void)
 	struct wm_server server;
 	memset(&server, 0, sizeof(server));
 
+	g_config_loaded = g_config_before_input = false;
 	bool ok = wm_server_init(&server);
 	assert(ok == true);
+	assert(g_config_before_input);
 	assert(server.wl_display != NULL);
 	assert(server.backend != NULL);
 	assert(server.renderer != NULL);
