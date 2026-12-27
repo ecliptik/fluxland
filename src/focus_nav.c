@@ -68,7 +68,7 @@ wm_focus_nav_enter_toolbar(struct wm_server *server)
 	server->focus_nav.toolbar_index = 0;
 
 	/* Redraw toolbar with focus indicator */
-	wm_toolbar_update_iconbar(toolbar);
+	wm_toolbar_update_focus(toolbar);
 
 	/* Broadcast focus_changed event for screen readers */
 	struct wm_toolbar_tool *tool = &toolbar->tools[0];
@@ -99,7 +99,7 @@ wm_focus_nav_return_to_windows(struct wm_server *server)
 
 	/* Redraw toolbar without focus indicator */
 	if (server->toolbar) {
-		wm_toolbar_update_iconbar(server->toolbar);
+		wm_toolbar_update_focus(server->toolbar);
 	}
 
 	/* Re-announce the focused window for screen readers */
@@ -144,7 +144,7 @@ wm_focus_nav_next_element(struct wm_server *server)
 	server->focus_nav.toolbar_index = next;
 
 	/* Redraw toolbar with updated focus indicator */
-	wm_toolbar_update_iconbar(toolbar);
+	wm_toolbar_update_focus(toolbar);
 
 	/* Broadcast for screen readers */
 	struct wm_toolbar_tool *tool = &toolbar->tools[next];
@@ -182,7 +182,7 @@ wm_focus_nav_prev_element(struct wm_server *server)
 	server->focus_nav.toolbar_index = prev;
 
 	/* Redraw toolbar with updated focus indicator */
-	wm_toolbar_update_iconbar(toolbar);
+	wm_toolbar_update_focus(toolbar);
 
 	/* Broadcast for screen readers */
 	struct wm_toolbar_tool *tool = &toolbar->tools[prev];

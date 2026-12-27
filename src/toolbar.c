@@ -1137,6 +1137,51 @@ set_buffer_opacity(struct wlr_scene_buffer *buffer, int sx, int sy,
 	wlr_scene_buffer_set_opacity(buffer, *(float *)data);
 }
 
+/* A frame around the tool with the keyboard focus, if one has it */
+static void
+draw_focus_indicator(struct wm_toolbar *toolbar)
+{
+	struct wm_server *server = toolbar->server;
+	int idx = wm_focus_nav_get_toolbar_index(server);
+	struct wm_toolbar_tool *tool = idx >= 0 && idx < toolbar->tool_count ?
+		&toolbar->tools[idx] : NULL;
+	int w = tool ? tool->width : 0, h = toolbar->height;
+	struct wlr_buffer *buf = NULL;
+	if (w > 4 && h > 4) {
+		cairo_surface_t *surface = new_surface(w, h);
+		if (surface) {
+			/* In the focused iconbar entry's colour */
+			uint32_t c = server->style->
+				toolbar_iconbar_focused.texture.color;
+			cairo_t *cr = cairo_create(surface);
+			cairo_set_source_rgba(cr, ((c >> 16) & 0xFF) / 255.0,
+				((c >> 8) & 0xFF) / 255.0, (c & 0xFF) / 255.0,
+				1.0);
+			cairo_set_line_width(cr, 2.0);
+			cairo_rectangle(cr, 1, 1, w - 2, h - 2);
+			cairo_stroke(cr);
+			cairo_destroy(cr);
+		}
+		buf = toolbar_buffer(toolbar, surface);
+	}
+	if (buf && !toolbar->focus_indicator)
+		toolbar->focus_indicator = wlr_scene_buffer_create(
+			toolbar->scene_tree, NULL);
+	if (toolbar->focus_indicator) {
+		struct wlr_scene_buffer *node = toolbar->focus_indicator;
+		if (buf) {
+			wlr_scene_buffer_set_buffer(node, buf);
+			place_buffer(toolbar, node, tool->x, 0, w, h);
+			wlr_scene_buffer_set_opacity(node, (server->config ?
+				server->config->toolbar_alpha : 255) / 255.0f);
+			wlr_scene_node_raise_to_top(&node->node);
+		}
+		wlr_scene_node_set_enabled(&node->node, buf != NULL);
+	}
+	if (buf)
+		wlr_buffer_drop(buf);
+}
+
 static void
 toolbar_render(struct wm_toolbar *toolbar)
 {
@@ -1200,65 +1245,7 @@ toolbar_render(struct wm_toolbar *toolbar)
 	if (toolbar->systray_slot.type == WM_TOOL_SYSTRAY)
 		render_tool(toolbar, &toolbar->systray_slot);
 
-	/* Draw keyboard focus indicator if toolbar has focus */
-	int focus_idx = wm_focus_nav_get_toolbar_index(server);
-	if (focus_idx >= 0 && focus_idx < toolbar->tool_count) {
-		struct wm_toolbar_tool *focused_tool =
-			&toolbar->tools[focus_idx];
-		int fx = focused_tool->x;
-		int fw = focused_tool->width;
-		int fh = h;
-		if (fw > 4 && fh > 4) {
-			cairo_surface_t *focus_surf =
-				cairo_image_surface_create(
-					CAIRO_FORMAT_ARGB32, fw, fh);
-			cairo_t *cr = cairo_create(focus_surf);
-			/* High-contrast yellow border by default,
-			 * use focused iconbar color if available */
-			double fc_r = 1.0, fc_g = 1.0, fc_b = 0.0;
-			/* The focused iconbar entry's colour */
-			uint32_t fc =
-				style->toolbar_iconbar_focused.texture.color;
-			fc_r = ((fc >> 16) & 0xFF) / 255.0;
-			fc_g = ((fc >> 8) & 0xFF) / 255.0;
-			fc_b = (fc & 0xFF) / 255.0;
-			cairo_set_source_rgba(cr, fc_r, fc_g, fc_b, 1.0);
-			cairo_set_line_width(cr, 2.0);
-			cairo_rectangle(cr, 1, 1, fw - 2, fh - 2);
-			cairo_stroke(cr);
-			cairo_destroy(cr);
-
-			struct wlr_buffer *focus_buf =
-				toolbar_buffer(toolbar, focus_surf);
-			if (focus_buf) {
-				if (!toolbar->focus_indicator) {
-					toolbar->focus_indicator =
-						wlr_scene_buffer_create(
-							toolbar->scene_tree,
-							focus_buf);
-				} else {
-					wlr_scene_buffer_set_buffer(
-						toolbar->focus_indicator,
-						focus_buf);
-				}
-				if (toolbar->focus_indicator) {
-					place_buffer(toolbar,
-						toolbar->focus_indicator,
-						fx, 0, fw, fh);
-					wlr_scene_node_set_enabled(
-						&toolbar->focus_indicator->node,
-						true);
-					wlr_scene_node_raise_to_top(
-						&toolbar->focus_indicator->node);
-				}
-				wlr_buffer_drop(focus_buf);
-			}
-		}
-	} else if (toolbar->focus_indicator) {
-		/* No focus — hide the indicator */
-		wlr_scene_node_set_enabled(
-			&toolbar->focus_indicator->node, false);
-	}
+	draw_focus_indicator(toolbar);
 
 	/* toolbar.alpha (Toolbar::m_rc_alpha) */
 	float alpha = (server->config ? server->config->toolbar_alpha : 255) /
@@ -1484,6 +1471,13 @@ wm_toolbar_update_workspace(struct wm_toolbar *toolbar)
 
 	/* Workspace change also affects the icon bar window list */
 	wm_toolbar_update_iconbar(toolbar);
+}
+
+void
+wm_toolbar_update_focus(struct wm_toolbar *toolbar)
+{
+	if (toolbar && toolbar->visible)
+		draw_focus_indicator(toolbar);
 }
 
 /* Check if iconbar entries match the cached state */

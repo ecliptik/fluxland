@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   minimized windows back, nor the windows behind another tab.
 - A new window is placed over the room of minimized windows and of those
   docked in the slit, which counted as if they were on the screen.
+- `FocusToolbar` shows which tool has the keyboard at once, and follows the
+  arrow keys; the frame only appeared when the toolbar was redrawn for
+  another reason.
 
 ## [2.0.1] - 2026-12-26
 
