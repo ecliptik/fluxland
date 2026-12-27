@@ -11,6 +11,8 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_scene.h>
 
+#include "view_layer.h"
+
 struct wm_server;
 struct wm_view;
 struct wm_output;
@@ -20,7 +22,11 @@ struct wm_output;
 struct wm_workspace {
 	struct wl_list link; /* wm_server.workspaces */
 	struct wm_server *server;
-	struct wlr_scene_tree *tree; /* scene tree for this workspace */
+	/* Its windows' trees, one in each of the server's view layers (by enum
+	 * wm_view_layer), and one in the overlay for fullscreen windows */
+	struct wlr_scene_tree *layer_trees[WM_VIEW_LAYER_COUNT];
+	struct wlr_scene_tree *fullscreen_tree;
+	struct wlr_scene_tree *tree; /* the normal layer's, of layer_trees */
 	char *name;
 	int index;
 };
@@ -42,6 +48,9 @@ struct wm_ws_transition {
  * under server->view_tree, sets the first one as active.
  */
 void wm_workspaces_init(struct wm_server *server, int count);
+
+/* Show or hide all of a workspace's trees */
+void wm_workspace_set_shown(struct wm_workspace *ws, bool shown);
 
 /* Clean up all workspaces */
 void wm_workspaces_finish(struct wm_server *server);

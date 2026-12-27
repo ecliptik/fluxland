@@ -60,6 +60,17 @@ modal_child(struct wm_view *view, int depth)
 	return NULL;
 }
 
+/* Raise a view's node in its tree; a fullscreen one over everything else in
+ * the overlay too */
+static void
+raise_node(struct wm_view *view)
+{
+	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	if (view->fullscreen && !view->sticky && view->workspace)
+		wlr_scene_node_raise_to_top(
+			&view->workspace->fullscreen_tree->node);
+}
+
 static void
 focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 {
@@ -126,7 +137,7 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 		wl_list_insert(&server->views, &view->link);
 
 		/* Raise in the scene graph */
-		wlr_scene_node_raise_to_top(&view->scene_tree->node);
+		raise_node(view);
 		wm_xwayland_view_raised(view);
 	}
 
@@ -360,7 +371,7 @@ wm_view_raise(struct wm_view *view)
 {
 	wl_list_remove(&view->link);
 	wl_list_insert(&view->server->views, &view->link);
-	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	raise_node(view);
 	wm_xwayland_view_raised(view);
 	wm_cursor_rebase(view->server);
 }
@@ -395,23 +406,28 @@ static struct wlr_scene_tree *
 home_tree(struct wm_view *view)
 {
 	struct wm_server *server = view->server;
+	/* A sticky one is shown whatever the workspace */
+	struct wm_workspace *ws = view->sticky ? NULL : view->workspace;
 	if (view->fullscreen)
-		return server->layer_overlay;
-	if (view->layer != WM_LAYER_NORMAL)
-		return get_layer_tree(server, view->layer);
-	if (view->sticky)
+		return ws ? ws->fullscreen_tree : server->layer_overlay;
+	if (ws)
+		return ws->layer_trees[view->layer];
+	if (view->sticky && view->layer == WM_LAYER_NORMAL)
 		return server->sticky_tree;
-	return view->workspace ? view->workspace->tree :
-		server->view_layer_normal;
+	return get_layer_tree(server, view->layer);
 }
 
 void
 wm_view_rehome(struct wm_view *view)
 {
 	/* A docked one is in the slit's */
-	if (!view->docked)
-		wlr_scene_node_reparent(&view->scene_tree->node,
-			home_tree(view));
+	if (view->docked)
+		return;
+	struct wlr_scene_tree *home = home_tree(view);
+	if (view->scene_tree->node.parent == home)
+		return;
+	wlr_scene_node_reparent(&view->scene_tree->node, home);
+	raise_node(view);
 }
 
 void

@@ -135,6 +135,8 @@ struct wlr_xdg_toplevel {
 
 /* --- Stub wm types (workspace.c dependencies) --- */
 
+#include "../src/view_layer.h"
+
 enum wm_workspace_mode {
 	WM_WORKSPACE_GLOBAL = 0,
 	WM_WORKSPACE_PER_OUTPUT,
@@ -195,6 +197,8 @@ struct wm_rules {
 struct wm_workspace {
 	struct wl_list link;
 	struct wm_server *server;
+	struct wlr_scene_tree *layer_trees[4];
+	struct wlr_scene_tree *fullscreen_tree;
 	struct wlr_scene_tree *tree;
 	char *name;
 	int index;
@@ -258,6 +262,7 @@ struct wm_server {
 	struct wlr_output_layout *output_layout;
 	struct wl_list outputs;
 	struct wlr_scene_tree *view_layer_normal;
+	struct wlr_scene_tree *layer_overlay;
 	struct wlr_scene_tree *sticky_tree;
 	struct wm_style *style;
 	void *seat;
@@ -278,7 +283,7 @@ static struct wm_output *g_mock_focused_output;
 
 /* --- Scene tree pool for wlr_scene_tree_create --- */
 
-#define MAX_SCENE_TREES 32
+#define MAX_SCENE_TREES 128
 static struct wlr_scene_tree g_scene_tree_pool[MAX_SCENE_TREES];
 static int g_scene_tree_next;
 
@@ -384,7 +389,15 @@ static void
 wm_view_rehome(struct wm_view *view)
 {
 	wlr_scene_node_reparent(&view->scene_tree->node, view->sticky ?
-		view->server->sticky_tree : view->workspace->tree);
+		view->server->sticky_tree :
+		view->workspace->layer_trees[view->layer]);
+}
+
+static struct wlr_scene_tree *
+get_layer_tree(struct wm_server *server, enum wm_view_layer layer)
+{
+	(void)layer;
+	return server->view_layer_normal;
 }
 
 static struct wlr_output *
@@ -550,6 +563,7 @@ static struct wm_config test_config;
 static struct wm_toolbar test_toolbar;
 static struct wlr_output_layout test_output_layout;
 static struct wlr_scene_tree test_normal_tree;
+static struct wlr_scene_tree test_overlay_tree;
 static struct wlr_scene_tree test_sticky_tree_init;
 
 /* Mock views for workspace switch tests */
@@ -595,6 +609,7 @@ init_test_server(int ws_count, enum wm_workspace_mode mode)
 	test_server.toolbar = &test_toolbar;
 	test_server.output_layout = &test_output_layout;
 	test_server.view_layer_normal = &test_normal_tree;
+	test_server.layer_overlay = &test_overlay_tree;
 	test_server.focused_view = NULL;
 	wl_list_init(&test_server.views);
 	wl_list_init(&test_server.outputs);
@@ -627,6 +642,7 @@ setup_mock_view(int idx, struct wm_workspace *ws)
 	test_views[idx].workspace = ws;
 	test_views[idx].id = idx + 1;
 	test_views[idx].mapped = true;
+	test_views[idx].layer = WM_LAYER_NORMAL;
 	test_views[idx].x = 100;
 	test_views[idx].y = 100;
 
@@ -1539,6 +1555,7 @@ test_workspace_remove_last_merges_trees(void)
 	setup_mock_view(1, last);
 	setup_mock_view(2, last);
 	test_views[2].sticky = true;
+	test_views[1].layer = WM_LAYER_ABOVE;
 	struct wlr_scene_tree menu = { 0 };
 	wm_view_rehome(&test_views[1]);
 	wlr_scene_node_reparent(&menu.node, last->tree);
@@ -1546,17 +1563,39 @@ test_workspace_remove_last_merges_trees(void)
 	wm_view_rehome(&test_views[2]);
 
 	wm_workspace_remove_last(&test_server);
-	assert(into->children.next == &test_views[1].scene_tree->node.link);
-	assert(into->children.next->next == &menu.node.link);
+	assert(into->children.next == &menu.node.link);
 	assert(into->children.prev == &test_views[0].scene_tree->node.link);
 	assert(test_views[2].scene_tree->node.parent ==
 		test_server.sticky_tree);
 	assert(test_views[2].workspace->index == 1);
+	assert(test_views[1].scene_tree->node.parent ==
+		wm_workspace_get(&test_server, 1)->layer_trees[WM_LAYER_ABOVE]);
 
 	for (int i = 0; i < 3; i++)
 		wl_list_remove(&test_views[i].link);
 	cleanup_test_server();
 	printf("  PASS: workspace_remove_last_merges_trees\n");
+}
+
+/* A workspace's windows in other layers, and fullscreen ones, go with it */
+static void
+test_workspace_switch_shows_all_trees(void)
+{
+	init_test_server(2, WM_WORKSPACE_GLOBAL);
+	struct wm_workspace *a = wm_workspace_get(&test_server, 0);
+	struct wm_workspace *b = wm_workspace_get(&test_server, 1);
+	assert(a->fullscreen_tree->node.parent == &test_overlay_tree);
+
+	wm_workspace_switch(&test_server, 1);
+	for (int i = 0; i < WM_VIEW_LAYER_COUNT; i++) {
+		assert(!a->layer_trees[i]->node.enabled);
+		assert(b->layer_trees[i]->node.enabled);
+	}
+	assert(!a->fullscreen_tree->node.enabled);
+	assert(b->fullscreen_tree->node.enabled);
+
+	cleanup_test_server();
+	printf("  PASS: workspace_switch_shows_all_trees\n");
 }
 
 /* Removing the workspace a slide goes to or comes from ends the slide */
@@ -1652,6 +1691,7 @@ test_workspace_custom_names(void)
 	test_server.toolbar = &test_toolbar;
 	test_server.output_layout = &test_output_layout;
 	test_server.view_layer_normal = &test_normal_tree;
+	test_server.layer_overlay = &test_overlay_tree;
 	test_server.focused_view = NULL;
 	wl_list_init(&test_server.views);
 	wl_list_init(&test_server.outputs);
@@ -2094,6 +2134,7 @@ main(void)
 	test_workspace_remove_last_when_current();
 	test_workspace_remove_last_merges_trees();
 	test_workspace_remove_last_ends_slide();
+	test_workspace_switch_shows_all_trees();
 	test_workspace_remove_middle();
 
 	/* switch with views */

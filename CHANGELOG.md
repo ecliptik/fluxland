@@ -75,6 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same stacking order, and an X11 program's menus that were on it. Moving
   a fullscreen or sticky window to another workspace no longer takes it
   out of its layer, nor does leaving fullscreen or `Stick`.
+- Fullscreen windows, and those in the Above, Below and Desktop layers,
+  stay on their workspace: they were shown on all of them.
 
 ## [2.0.1] - 2026-12-26
 

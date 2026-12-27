@@ -81,6 +81,46 @@ update_views_per_output(struct wm_server *server)
 	}
 }
 
+/* All of a workspace's trees, by number; false when i is past the last */
+static bool
+workspace_tree(struct wm_workspace *ws, int i, struct wlr_scene_tree **tree)
+{
+	if (i > WM_VIEW_LAYER_COUNT)
+		return false;
+	*tree = i < WM_VIEW_LAYER_COUNT ? ws->layer_trees[i] :
+		ws->fullscreen_tree;
+	return true;
+}
+
+void
+wm_workspace_set_shown(struct wm_workspace *ws, bool shown)
+{
+	struct wlr_scene_tree *tree;
+	for (int i = 0; workspace_tree(ws, i, &tree); i++)
+		wlr_scene_node_set_enabled(&tree->node, shown);
+}
+
+/* Shift it sideways, for the slide */
+static void
+workspace_set_x(struct wm_workspace *ws, int x)
+{
+	struct wlr_scene_tree *tree;
+	for (int i = 0; workspace_tree(ws, i, &tree); i++)
+		wlr_scene_node_set_position(&tree->node, x, 0);
+}
+
+static void
+workspace_free(struct wm_workspace *ws)
+{
+	struct wlr_scene_tree *tree;
+	for (int i = 0; workspace_tree(ws, i, &tree); i++) {
+		if (tree)
+			wlr_scene_node_destroy(&tree->node);
+	}
+	free(ws->name);
+	free(ws);
+}
+
 static struct wm_workspace *
 workspace_create(struct wm_server *server, const char *name, int index)
 {
@@ -98,19 +138,25 @@ workspace_create(struct wm_server *server, const char *name, int index)
 	ws->index = index;
 
 	/*
-	 * Each workspace gets its own scene tree as a child of the
-	 * server's normal layer tree. Switching workspaces means
-	 * enabling/disabling these subtrees.
+	 * Each workspace gets a scene tree of its own in each of the
+	 * server's layers. Switching workspaces means enabling/disabling
+	 * these subtrees.
 	 */
-	ws->tree = wlr_scene_tree_create(server->view_layer_normal);
-	if (!ws->tree) {
-		free(ws->name);
-		free(ws);
+	bool ok = true;
+	for (int i = 0; i < WM_VIEW_LAYER_COUNT; i++) {
+		ws->layer_trees[i] = wlr_scene_tree_create(
+			get_layer_tree(server, i));
+		ok = ok && ws->layer_trees[i];
+	}
+	ws->tree = ws->layer_trees[WM_LAYER_NORMAL];
+	ws->fullscreen_tree = wlr_scene_tree_create(server->layer_overlay);
+	if (!ok || !ws->fullscreen_tree) {
+		workspace_free(ws);
 		return NULL;
 	}
 
 	/* Only the first workspace starts enabled */
-	wlr_scene_node_set_enabled(&ws->tree->node, index == 0);
+	wm_workspace_set_shown(ws, index == 0);
 
 	wl_list_insert(server->workspaces.prev, &ws->link);
 	return ws;
@@ -124,9 +170,13 @@ workspace_create(struct wm_server *server, const char *name, int index)
 static void
 workspace_merge(struct wm_workspace *from, struct wm_workspace *into)
 {
-	struct wlr_scene_node *node, *next;
-	wl_list_for_each_safe(node, next, &from->tree->children, link)
-		wlr_scene_node_reparent(node, into->tree);
+	struct wlr_scene_tree *tree, *dest;
+	for (int i = 0; workspace_tree(from, i, &tree) &&
+			workspace_tree(into, i, &dest); i++) {
+		struct wlr_scene_node *node, *next;
+		wl_list_for_each_safe(node, next, &tree->children, link)
+			wlr_scene_node_reparent(node, dest);
+	}
 
 	struct wm_view *view, *tmp;
 	wl_list_for_each_safe(view, tmp, &from->server->views, link) {
@@ -139,9 +189,7 @@ static void
 workspace_destroy(struct wm_workspace *ws)
 {
 	wl_list_remove(&ws->link);
-	wlr_scene_node_destroy(&ws->tree->node);
-	free(ws->name);
-	free(ws);
+	workspace_free(ws);
 }
 
 void
@@ -185,7 +233,7 @@ wm_workspaces_init(struct wm_server *server, int count)
 	if (is_per_output_mode(server)) {
 		struct wm_workspace *ws;
 		wl_list_for_each(ws, &server->workspaces, link) {
-			wlr_scene_node_set_enabled(&ws->tree->node, true);
+			wm_workspace_set_shown(ws, true);
 		}
 	}
 }
@@ -228,9 +276,9 @@ static void
 ws_transition_finish(struct wm_ws_transition *trans)
 {
 	/* Snap to final positions */
-	wlr_scene_node_set_position(&trans->new_ws->tree->node, 0, 0);
-	wlr_scene_node_set_enabled(&trans->old_ws->tree->node, false);
-	wlr_scene_node_set_position(&trans->old_ws->tree->node, 0, 0);
+	workspace_set_x(trans->new_ws, 0);
+	wm_workspace_set_shown(trans->old_ws, false);
+	workspace_set_x(trans->old_ws, 0);
 
 	wl_event_source_remove(trans->timer);
 	trans->server->ws_transition = NULL;
@@ -257,10 +305,8 @@ ws_transition_timer_callback(void *data)
 	int old_x = -trans->direction * offset;
 	int new_x = trans->direction * (trans->output_width - offset);
 
-	wlr_scene_node_set_position(&trans->old_ws->tree->node,
-		old_x, 0);
-	wlr_scene_node_set_position(&trans->new_ws->tree->node,
-		new_x, 0);
+	workspace_set_x(trans->old_ws, old_x);
+	workspace_set_x(trans->new_ws, new_x);
 
 	wl_event_source_timer_update(trans->timer, WS_ANIM_FRAME_MS);
 	return 0;
@@ -286,8 +332,8 @@ ws_transition_start_slide(struct wm_server *server,
 	int duration = server->config->workspace_transition_duration_ms;
 	if (duration <= 0) {
 		/* No animation, instant switch */
-		wlr_scene_node_set_enabled(&old_ws->tree->node, false);
-		wlr_scene_node_set_enabled(&new_ws->tree->node, true);
+		wm_workspace_set_shown(old_ws, false);
+		wm_workspace_set_shown(new_ws, true);
 		return;
 	}
 
@@ -308,8 +354,8 @@ ws_transition_start_slide(struct wm_server *server,
 	struct wm_ws_transition *trans = calloc(1, sizeof(*trans));
 	if (!trans) {
 		/* Fallback to instant switch */
-		wlr_scene_node_set_enabled(&old_ws->tree->node, false);
-		wlr_scene_node_set_enabled(&new_ws->tree->node, true);
+		wm_workspace_set_shown(old_ws, false);
+		wm_workspace_set_shown(new_ws, true);
 		return;
 	}
 
@@ -325,20 +371,19 @@ ws_transition_start_slide(struct wm_server *server,
 		ws_transition_timer_callback, trans);
 	if (!trans->timer) {
 		free(trans);
-		wlr_scene_node_set_enabled(&old_ws->tree->node, false);
-		wlr_scene_node_set_enabled(&new_ws->tree->node, true);
+		wm_workspace_set_shown(old_ws, false);
+		wm_workspace_set_shown(new_ws, true);
 		return;
 	}
 
 	server->ws_transition = trans;
 
 	/* Enable both trees for the duration of the transition */
-	wlr_scene_node_set_enabled(&old_ws->tree->node, true);
-	wlr_scene_node_set_enabled(&new_ws->tree->node, true);
+	wm_workspace_set_shown(old_ws, true);
+	wm_workspace_set_shown(new_ws, true);
 
 	/* Position new workspace off-screen */
-	wlr_scene_node_set_position(&new_ws->tree->node,
-		direction * output_width, 0);
+	workspace_set_x(new_ws, direction * output_width);
 
 	/* Start animation */
 	wl_event_source_timer_update(trans->timer, WS_ANIM_FRAME_MS);
@@ -397,8 +442,8 @@ wm_workspace_switch(struct wm_server *server, int index)
 			/* Cancel any in-progress transition first */
 			ws_transition_cancel(server);
 			/* Instant switch */
-			wlr_scene_node_set_enabled(&old->tree->node, false);
-			wlr_scene_node_set_enabled(&target->tree->node, true);
+			wm_workspace_set_shown(old, false);
+			wm_workspace_set_shown(target, true);
 		}
 
 		wlr_log(WLR_DEBUG, "workspace switch: %s -> %s",

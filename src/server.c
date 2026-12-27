@@ -329,14 +329,12 @@ wm_server_reconfigure(struct wm_server *server)
 		if (per_output) {
 			/* Enable all workspace trees */
 			wl_list_for_each(ws, &server->workspaces, link) {
-				wlr_scene_node_set_enabled(
-					&ws->tree->node, true);
+				wm_workspace_set_shown(ws, true);
 			}
 		} else {
 			/* Disable all except current */
 			wl_list_for_each(ws, &server->workspaces, link) {
-				wlr_scene_node_set_enabled(
-					&ws->tree->node,
+				wm_workspace_set_shown(ws,
 					ws == server->current_workspace);
 			}
 		}

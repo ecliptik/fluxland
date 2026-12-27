@@ -1288,6 +1288,12 @@ static void wm_workspaces_init(struct wm_server *server, int count)
 	}
 }
 
+static void
+wm_workspace_set_shown(struct wm_workspace *ws, bool shown)
+{
+	ws->tree->node.enabled = shown;
+}
+
 static void wm_workspaces_finish(struct wm_server *server)
 {
 	struct wm_workspace *ws, *tmp;

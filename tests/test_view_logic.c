@@ -589,6 +589,8 @@ struct wm_output {
 struct wm_workspace {
 	struct wl_list link;
 	struct wm_server *server;
+	struct wlr_scene_tree *layer_trees[4];
+	struct wlr_scene_tree *fullscreen_tree;
 	struct wlr_scene_tree *tree;
 	char *name;
 	int index;
@@ -1003,7 +1005,7 @@ static void
 wlr_scene_node_lower_to_bottom(struct wlr_scene_node *node) { (void)node; }
 static void
 wlr_scene_node_reparent(struct wlr_scene_node *node,
-	struct wlr_scene_tree *new_parent) { (void)node; (void)new_parent; }
+	struct wlr_scene_tree *new_parent) { node->parent = new_parent; }
 static void
 wlr_scene_node_destroy(struct wlr_scene_node *node) { (void)node; }
 
@@ -1627,6 +1629,9 @@ static struct wlr_xdg_surface test_xdg_surfaces[MAX_TEST_VIEWS];
 static struct wlr_surface test_surfaces[MAX_TEST_VIEWS];
 
 static struct wm_workspace test_workspace;
+/* The trees views can be in: the server's, and the workspace's own */
+static struct wlr_scene_tree test_layers[4], test_ws_layers[4],
+	test_overlay, test_sticky, test_ws_fullscreen;
 
 /* Mock outputs for multi-monitor tests */
 #define MAX_TEST_OUTPUTS 4
@@ -1680,6 +1685,17 @@ init_test_server(void)
 
 	test_workspace.index = 0;
 	test_workspace.name = "Default";
+
+	for (int i = 0; i < 4; i++)
+		test_workspace.layer_trees[i] = &test_ws_layers[i];
+	test_workspace.tree = test_workspace.layer_trees[WM_LAYER_NORMAL];
+	test_workspace.fullscreen_tree = &test_ws_fullscreen;
+	test_server.view_layer_desktop = &test_layers[WM_LAYER_DESKTOP];
+	test_server.view_layer_below = &test_layers[WM_LAYER_BELOW];
+	test_server.view_layer_normal = &test_layers[WM_LAYER_NORMAL];
+	test_server.view_layer_above = &test_layers[WM_LAYER_ABOVE];
+	test_server.layer_overlay = &test_overlay;
+	test_server.sticky_tree = &test_sticky;
 }
 
 static void
@@ -3770,6 +3786,47 @@ static void
 setup_fullscreen_view(int idx, struct wm_workspace *ws)
 {
 	setup_mock_view(idx, ws);
+}
+
+/* The tree a window is in, by its layer, workspace and state */
+static void
+test_view_trees(void)
+{
+	init_test_server();
+	setup_fullscreen_view(0, &test_workspace);
+	setup_mock_output(0, 0, 0, 1920, 1080);
+	g_output_at_return = &test_wlr_outputs[0];
+	struct wm_view *v = &test_views[0];
+	struct wlr_scene_tree **in = &v->scene_tree->node.parent;
+
+	wm_view_rehome(v);
+	assert(*in == &test_ws_layers[WM_LAYER_NORMAL]);
+	wm_view_set_layer(v, WM_LAYER_ABOVE);
+	assert(*in == &test_ws_layers[WM_LAYER_ABOVE]);
+	wm_view_toggle_fullscreen(v);
+	assert(*in == &test_ws_fullscreen);
+	wm_view_set_layer(v, WM_LAYER_BELOW);
+	assert(*in == &test_ws_fullscreen);
+	wm_view_toggle_fullscreen(v);
+	assert(*in == &test_ws_layers[WM_LAYER_BELOW]);
+
+	v->sticky = true;
+	wm_view_rehome(v);
+	assert(*in == &test_layers[WM_LAYER_BELOW]);
+	wm_view_set_layer(v, WM_LAYER_NORMAL);
+	assert(*in == &test_sticky);
+	wm_view_toggle_fullscreen(v);
+	assert(*in == &test_overlay);
+
+	v->docked = true;
+	v->sticky = false;
+	wm_view_rehome(v);
+	assert(*in == &test_overlay);
+
+	g_output_at_return = NULL;
+	wl_list_remove(&test_outputs[0].link);
+	wl_list_remove(&v->link);
+	printf("  PASS: view_trees\n");
 }
 
 static void
@@ -5985,6 +6042,7 @@ main(void)
 	test_view_set_layer();
 	test_view_set_layer_sticky_normal();
 	test_view_set_layer_workspace_normal();
+	test_view_trees();
 
 	/* decoration toggle */
 	test_view_toggle_decoration_no_deco();
