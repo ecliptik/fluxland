@@ -79,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stay on their workspace: they were shown on all of them.
 - With `workspaceMode: per-output`, windows on a workspace added with
   `AddWorkspace` are shown.
+- A window that was maximized, tiled or half the screen before going
+  fullscreen goes back to that, and from there to its original place and
+  size; it lost one or the other.
 
 ## [2.0.1] - 2026-12-26
 

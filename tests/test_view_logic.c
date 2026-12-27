@@ -699,6 +699,7 @@ struct wm_view {
 	uint32_t id;
 	int x, y;
 	struct wlr_box saved_geometry;
+	struct wlr_box fullscreen_return;
 	bool maximized;
 	bool fullscreen;
 	bool maximized_vert;
@@ -4013,15 +4014,78 @@ test_fullscreen_saves_geometry(void)
 
 	client_request_fullscreen(0, !test_views[0].fullscreen);
 
-	assert(test_views[0].saved_geometry.x == 150);
-	assert(test_views[0].saved_geometry.y == 250);
-	assert(test_views[0].saved_geometry.width == 800);
-	assert(test_views[0].saved_geometry.height == 600);
+	assert(test_views[0].fullscreen_return.x == 150);
+	assert(test_views[0].fullscreen_return.y == 250);
+	assert(test_views[0].fullscreen_return.width == 800);
+	assert(test_views[0].fullscreen_return.height == 600);
 
 	g_output_at_return = NULL;
 	wl_list_remove(&test_outputs[0].link);
 	wl_list_remove(&test_views[0].link);
 	printf("  PASS: fullscreen_saves_geometry\n");
+}
+
+/* Leaving fullscreen goes back to maximized, halved or tiled, and those to
+ * where the window was before */
+static void
+test_fullscreen_from_state(void)
+{
+	void (*const toggles[])(struct wm_view *) = {
+		wm_view_toggle_maximize, wm_view_lhalf, wm_view_rhalf,
+		wm_view_maximize_vert, wm_view_maximize_horiz,
+	};
+	for (size_t i = 0; i < sizeof(toggles) / sizeof(toggles[0]); i++) {
+		init_test_server();
+		setup_fullscreen_view(0, &test_workspace);
+		setup_mock_output(0, 0, 0, 1920, 1080);
+		test_outputs[0].usable_area = (struct wlr_box){0, 0, 1920, 1050};
+		g_output_at_return = &test_wlr_outputs[0];
+		struct wm_view *v = &test_views[0];
+		struct wlr_xdg_toplevel *tl = &test_toplevels[0];
+		struct wlr_box *geo = &test_xdg_surfaces[0].geometry;
+		v->x = 100;
+		v->y = 200;
+
+		toggles[i](v);
+		geo->width = tl->width;	/* the client follows */
+		geo->height = tl->height;
+		struct wlr_box in_state = {v->x, v->y, tl->width, tl->height};
+
+		wm_view_toggle_fullscreen(v);
+		geo->width = tl->width;
+		geo->height = tl->height;
+		assert(tl->width == 1920 && tl->height == 1080);
+
+		wm_view_toggle_fullscreen(v);
+		assert(v->x == in_state.x && v->y == in_state.y);
+		assert(tl->width == in_state.width);
+		assert(tl->height == in_state.height);
+		geo->width = tl->width;
+		geo->height = tl->height;
+
+		toggles[i](v);
+		assert(v->x == 100 && v->y == 200);
+		assert(tl->width == 800 && tl->height == 600);
+
+		/* Maximized meanwhile: seen on leaving fullscreen */
+		if (i == 0) {
+			geo->width = 800;
+			geo->height = 600;
+			wm_view_toggle_fullscreen(v);
+			wm_view_toggle_maximize(v);
+			assert(v->maximized && tl->height == 1080);
+			wm_view_toggle_fullscreen(v);
+			assert(tl->width == 1920 && tl->height == 1050);
+			wm_view_toggle_maximize(v);
+			assert(v->x == 100 && v->y == 200);
+			assert(tl->width == 800 && tl->height == 600);
+		}
+
+		g_output_at_return = NULL;
+		wl_list_remove(&test_outputs[0].link);
+		wl_list_remove(&v->link);
+	}
+	printf("  PASS: fullscreen_from_state\n");
 }
 
 static void
@@ -6152,6 +6216,7 @@ main(void)
 	test_fullscreen_no_decoration();
 	test_fullscreen_no_output();
 	test_fullscreen_saves_geometry();
+	test_fullscreen_from_state();
 	test_fullscreen_enter_with_decoration();
 	test_fullscreen_restore_with_decoration();
 

@@ -95,8 +95,10 @@ struct wm_view {
 	/* Geometry (layout coordinates) */
 	int x, y;
 
-	/* Saved geometry for maximize/fullscreen restore */
+	/* What maximizing, tiling and the like go back to; and what leaving
+	 * fullscreen does, which can be one of those */
 	struct wlr_box saved_geometry;
+	struct wlr_box fullscreen_return;
 	bool maximized;
 	bool fullscreen;
 	bool maximized_vert;

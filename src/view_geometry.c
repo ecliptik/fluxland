@@ -261,7 +261,14 @@ wm_view_toggle_maximize(struct wm_view *view)
 	if (!wm_view_surface(view) || !view->mapped)
 		return;
 
-	if (view->maximized) {
+	if (view->fullscreen) {
+		/* Stays so; this is what it goes back to */
+		if (view->maximized)
+			view->fullscreen_return = view->saved_geometry;
+		else
+			view->saved_geometry = view->fullscreen_return;
+		view->maximized = !view->maximized;
+	} else if (view->maximized) {
 		/* Restore saved geometry */
 		wm_view_set_size(view, view->saved_geometry.width,
 			view->saved_geometry.height);
@@ -295,12 +302,10 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 
 	if (view->fullscreen) {
 		/* Restore from fullscreen */
-		wm_view_set_size(view, view->saved_geometry.width,
-			view->saved_geometry.height);
-		wlr_scene_node_set_position(&view->scene_tree->node,
-			view->saved_geometry.x, view->saved_geometry.y);
-		view->x = view->saved_geometry.x;
-		view->y = view->saved_geometry.y;
+		wm_view_set_size(view, view->fullscreen_return.width,
+			view->fullscreen_return.height);
+		wm_view_move(view, view->fullscreen_return.x,
+			view->fullscreen_return.y);
 		view->fullscreen = false;
 
 		/* Back from the overlay */
@@ -324,11 +329,15 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 				}
 			}
 		}
+		/* Maximized, or tiled: fitted to its head as it is now. (For
+		 * one maximized one way only, that would take the other way
+		 * from the client, which is still fullscreen-sized) */
+		if (view->maximized || view->lhalf || view->rhalf ||
+		    view->tile.active)
+			wm_view_refit(view);
 	} else {
 		/* Enter fullscreen */
-		if (!view->maximized) {
-			wm_view_get_geometry(view, &view->saved_geometry);
-		}
+		wm_view_get_geometry(view, &view->fullscreen_return);
 
 		struct wm_output *output = wm_output_for_view(view);
 		view->fullscreen = true;
@@ -622,6 +631,8 @@ wm_view_settle_on_head(struct wm_view *view, int old_head_x, int old_head_y)
 		wm_output_layout_box(output, &head);
 		view->saved_geometry.x += head.x - old_head_x;
 		view->saved_geometry.y += head.y - old_head_y;
+		view->fullscreen_return.x += head.x - old_head_x;
+		view->fullscreen_return.y += head.y - old_head_y;
 	}
 	wm_view_refit(view);
 }
