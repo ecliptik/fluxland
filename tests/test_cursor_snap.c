@@ -1606,6 +1606,8 @@ static void wm_idle_notify_activity(struct wm_server *server)
 	{ (void)server; }
 static void wm_toolbar_notify_pointer_motion(struct wm_toolbar *tb,
 	double x, double y) { (void)tb; (void)x; (void)y; }
+static void wm_slit_notify_pointer_motion(struct wm_slit *slit,
+	double x, double y) { (void)slit; (void)x; (void)y; }
 static int g_toolbar_scroll_count;
 static bool wm_toolbar_handle_scroll(struct wm_toolbar *tb, double x,
 	double y, double delta) { (void)tb; (void)x; (void)y; (void)delta;

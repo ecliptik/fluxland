@@ -575,8 +575,10 @@ process_cursor_motion(struct wm_server *server, uint32_t time)
 		return;
 	}
 
-	/* Notify toolbar of pointer motion for auto-hide */
+	/* Notify toolbar and slit of pointer motion for auto-hide */
 	wm_toolbar_notify_pointer_motion(server->toolbar,
+		server->cursor->x, server->cursor->y);
+	wm_slit_notify_pointer_motion(server->slit,
 		server->cursor->x, server->cursor->y);
 
 	/* Dispatch motion to any open menus */

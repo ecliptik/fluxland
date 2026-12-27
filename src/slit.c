@@ -159,12 +159,24 @@ slit_layout_clients(struct wm_slit *slit)
 
 /* --- Auto-hide timer callback --- */
 
+/* Hide the slit in a while, unless the pointer is on it by then */
+static void
+slit_arm_hide(struct wm_slit *slit)
+{
+	if (!slit->auto_hide || slit->hidden || slit->pointer_in ||
+	    slit->hide_pending || !slit->hide_timer)
+		return;
+	slit->hide_pending = true;
+	wl_event_source_timer_update(slit->hide_timer, WM_SLIT_HIDE_DELAY_MS);
+}
+
 static int
 slit_hide_timer_cb(void *data)
 {
 	struct wm_slit *slit = data;
 
-	if (slit->auto_hide && !slit->hidden) {
+	slit->hide_pending = false;
+	if (slit->auto_hide && !slit->hidden && !slit->pointer_in) {
 		slit->hidden = true;
 		if (slit->scene_tree) {
 			wlr_scene_node_set_enabled(
@@ -1025,6 +1037,12 @@ wm_slit_reconfigure(struct wm_slit *slit)
 		}
 	}
 
+	/* Until the timer hides it, or the pointer's return shows it */
+	if (!slit->auto_hide)
+		slit->hidden = false;
+	if (has_clients)
+		slit_arm_hide(slit);
+
 	if (has_clients && !slit->hidden) {
 		wlr_scene_node_set_enabled(
 			&slit->scene_tree->node, true);
@@ -1033,10 +1051,10 @@ wm_slit_reconfigure(struct wm_slit *slit)
 			&slit->scene_tree->node, false);
 	}
 
-	/* Windows make room for it (wm_slit_reserve) */
+	/* Windows make room for it (wm_slit_reserve), when it stays */
 	int bw2 = 2 * bw;
 	slit->reserved_space = 0;
-	if (has_clients && !slit->hidden && slit->server->config &&
+	if (has_clients && !slit->auto_hide && slit->server->config &&
 	    !slit->server->config->slit_max_over) {
 		bool vertical_edge = slit->placement == WM_SLIT_LEFT_TOP ||
 			slit->placement == WM_SLIT_LEFT_CENTER ||
@@ -1179,23 +1197,65 @@ wm_slit_toggle_hidden(struct wm_slit *slit)
 
 	slit->auto_hide = !slit->auto_hide;
 
-	if (slit->auto_hide) {
-		/* Start hide timer immediately */
-		if (slit->hide_timer) {
-			wl_event_source_timer_update(slit->hide_timer,
-				WM_SLIT_HIDE_DELAY_MS);
-		}
-		wlr_log(WLR_INFO, "%s", "slit auto-hide enabled");
-	} else {
-		/* Cancel hide timer and show slit */
-		if (slit->hide_timer) {
-			wl_event_source_timer_update(slit->hide_timer, 0);
-		}
+	wlr_log(WLR_INFO, "slit auto-hide %s",
+		slit->auto_hide ? "enabled" : "disabled");
+	/* Shows it, or has it hidden in a while */
+	wm_slit_reconfigure(slit);
+}
+
+/* The pointer is at the edge of the screen the slit is on, beside it */
+static bool
+slit_edge_at(struct wm_slit *slit, const struct wlr_box *box, double lx,
+	double ly)
+{
+	struct wm_output *output = get_slit_output(slit);
+	if (!output)
+		return false;
+	struct wlr_box ob;
+	wm_output_layout_box(output, &ob);
+	bool in_x = lx >= box->x && lx < box->x + box->width;
+	bool in_y = ly >= box->y && ly < box->y + box->height;
+	switch (slit->placement) {
+	case WM_SLIT_TOP_LEFT:
+	case WM_SLIT_TOP_CENTER:
+	case WM_SLIT_TOP_RIGHT:
+		return in_x && ly >= ob.y && ly < ob.y + 1;
+	case WM_SLIT_BOTTOM_LEFT:
+	case WM_SLIT_BOTTOM_CENTER:
+	case WM_SLIT_BOTTOM_RIGHT:
+		return in_x && ly >= ob.y + ob.height - 1 &&
+			ly < ob.y + ob.height;
+	case WM_SLIT_LEFT_TOP:
+	case WM_SLIT_LEFT_CENTER:
+	case WM_SLIT_LEFT_BOTTOM:
+		return in_y && lx >= ob.x && lx < ob.x + 1;
+	case WM_SLIT_RIGHT_TOP:
+	case WM_SLIT_RIGHT_CENTER:
+	case WM_SLIT_RIGHT_BOTTOM:
+		return in_y && lx >= ob.x + ob.width - 1 &&
+			lx < ob.x + ob.width;
+	}
+	return false;
+}
+
+void
+wm_slit_notify_pointer_motion(struct wm_slit *slit, double lx, double ly)
+{
+	if (!slit || !slit->auto_hide)
+		return;
+
+	int bw = slit->server->style ?
+		slit->server->style->slit_border_width : 0;
+	struct wlr_box box = { slit->x, slit->y, slit->width + 2 * bw,
+		slit->height + 2 * bw };
+	bool edge = slit_edge_at(slit, &box, lx, ly);
+	slit->pointer_in = edge || (!slit->hidden &&
+		lx >= box.x && lx < box.x + box.width &&
+		ly >= box.y && ly < box.y + box.height);
+	if (slit->hidden && edge) {
 		slit->hidden = false;
-		if (slit->scene_tree) {
-			wlr_scene_node_set_enabled(
-				&slit->scene_tree->node, true);
-		}
-		wlr_log(WLR_INFO, "%s", "slit auto-hide disabled");
+		wm_slit_reconfigure(slit);
+	} else {
+		slit_arm_hide(slit);
 	}
 }
