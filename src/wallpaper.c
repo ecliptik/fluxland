@@ -7,13 +7,15 @@
  *
  * Renders wallpaper images (PNG via Cairo) as scene buffers under the
  * background layer.  Each workspace gets its own scene buffer node that
- * is enabled/disabled during workspace switching.
+ * is enabled/disabled during workspace switching; those that look the
+ * same share the image.
  */
 
 #define _GNU_SOURCE
 
 #include <cairo.h>
 #include <drm_fourcc.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <dirent.h>
@@ -35,8 +37,16 @@ struct wm_wp_entry {
 	struct wlr_scene_tree *tree;
 };
 
+/* A wallpaper drawn at some size, for whoever shows the same one */
+struct wm_wp_image {
+	struct wl_list link; /* wm_wallpaper.images */
+	char *key; /* all that it is drawn from */
+	struct wlr_buffer *buffer; /* NULL if it can't be drawn */
+};
+
 struct wm_wallpaper {
 	struct wm_server *server;
+	struct wl_list images; /* wm_wp_image.link */
 	struct wlr_scene_tree *tree; /* child of layer_background */
 	struct wm_wp_entry *entries;
 	int entry_count;
@@ -420,6 +430,72 @@ render_style_background(const struct wm_style *style, int width, int height)
 	return surf ? wp_buffer_from_cairo(surf) : NULL;
 }
 
+/* Which file it is, and which version of it */
+static void
+key_file(FILE *f, const char *path)
+{
+	struct stat st;
+	if (!path || stat(path, &st) != 0) {
+		fprintf(f, "%s\n-\n", path ? path : "");
+		return;
+	}
+	fprintf(f, "%s\n%ju %ju %jd %jd.%09ld\n", path,
+		(uintmax_t)st.st_dev, (uintmax_t)st.st_ino,
+		(intmax_t)st.st_size, (intmax_t)st.st_mtim.tv_sec,
+		st.st_mtim.tv_nsec);
+}
+
+/* Whether the style asks for a random image of a directory */
+static bool
+style_background_random(const struct wm_style *style)
+{
+	struct stat st;
+	return style->background_pixmap &&
+		strcasestr(style->background, "random") &&
+		stat(style->background_pixmap, &st) == 0 &&
+		S_ISDIR(st.st_mode);
+}
+
+/* All that render_wallpaper() draws from: two with the same key are the
+ * same image.  NULL if out of memory */
+static char *
+wallpaper_key(struct wm_server *server, int i, bool style_bg,
+	int width, int height)
+{
+	struct wm_config *config = server->config;
+	const char *own = i < config->wallpaper_path_count ?
+		config->wallpaper_paths[i] : NULL;
+	char *key = NULL;
+	size_t len = 0;
+	FILE *f = open_memstream(&key, &len);
+	if (!f)
+		return NULL;
+
+	fprintf(f, "%dx%d %d %s\n", width, height,
+		(int)config->wallpaper_mode,
+		config->wallpaper_color ? config->wallpaper_color : "-");
+	key_file(f, own ? own : config->wallpaper);
+	if (style_bg && !own) {
+		const struct wm_style *s = server->style;
+		const struct wm_color *a = &s->background_color;
+		const struct wm_color *b = &s->background_color_to;
+		fprintf(f, "%s\n%d %02x%02x%02x %d %02x%02x%02x %d %d\n",
+			s->background,
+			s->background_has_color, a->r, a->g, a->b,
+			s->background_has_color_to, b->r, b->g, b->b,
+			s->background_mod_x, s->background_mod_y);
+		key_file(f, s->background_pixmap);
+		/* Each workspace picks one of its own */
+		if (style_background_random(s))
+			fprintf(f, "random %d\n", i);
+	}
+	if (fclose(f) != 0) {
+		free(key);
+		return NULL;
+	}
+	return key;
+}
+
 /* Workspace i's wallpaper, for an output of this size */
 static struct wlr_buffer *
 render_wallpaper(struct wm_server *server, int i, bool style_bg,
@@ -445,43 +521,65 @@ render_wallpaper(struct wm_server *server, int i, bool style_bg,
 	return buf;
 }
 
+static void
+destroy_image(struct wm_wp_image *image)
+{
+	wl_list_remove(&image->link);
+	/* The scene holds on to those it shows */
+	if (image->buffer)
+		wlr_buffer_drop(image->buffer);
+	free(image->key);
+	free(image);
+}
+
+/* Workspace i's wallpaper for an output of this size: one already drawn,
+ * if it is the same.  The wallpaper's, not the caller's to drop */
+static struct wlr_buffer *
+get_wallpaper(struct wm_wallpaper *wp, int i, bool style_bg,
+	int width, int height)
+{
+	char *key = wallpaper_key(wp->server, i, style_bg, width, height);
+	struct wm_wp_image *image;
+	wl_list_for_each(image, &wp->images, link) {
+		if (key && image->key && strcmp(key, image->key) == 0) {
+			free(key);
+			return image->buffer;
+		}
+	}
+
+	image = calloc(1, sizeof(*image));
+	if (!image) {
+		free(key);
+		return NULL;
+	}
+	image->key = key;
+	image->buffer = render_wallpaper(wp->server, i, style_bg, width,
+		height);
+	wl_list_insert(&wp->images, &image->link);
+	return image->buffer;
+}
+
 /* Put workspace i's wallpaper on each output, in a tree of its own */
 static void
 create_entry(struct wm_wallpaper *wp, int i, bool style_bg,
 	const struct wlr_box *boxes, int box_count)
 {
-	struct wlr_buffer **bufs = calloc(box_count, sizeof(*bufs));
 	struct wlr_scene_tree *tree = wlr_scene_tree_create(wp->tree);
-	if (!bufs || !tree)
-		goto out;
+	if (!tree)
+		return;
 	for (int k = 0; k < box_count; k++) {
 		const struct wlr_box *box = &boxes[k];
-		/* Outputs of the same size share it */
-		struct wlr_buffer *buf = NULL;
-		for (int j = 0; j < k && !buf; j++) {
-			if (boxes[j].width == box->width &&
-			    boxes[j].height == box->height)
-				buf = bufs[j];
-		}
-		if (!buf)
-			buf = bufs[k] = render_wallpaper(wp->server, i,
-				style_bg, box->width, box->height);
+		struct wlr_buffer *buf = get_wallpaper(wp, i, style_bg,
+			box->width, box->height);
 		struct wlr_scene_buffer *node = buf ?
 			wlr_scene_buffer_create(tree, buf) : NULL;
 		if (node)
 			wlr_scene_node_set_position(&node->node, box->x,
 				box->y);
 	}
-	/* The scene holds on to those it shows */
-	for (int k = 0; k < box_count; k++) {
-		if (bufs[k])
-			wlr_buffer_drop(bufs[k]);
-	}
 	/* Only show the first workspace's wallpaper */
 	wlr_scene_node_set_enabled(&tree->node, i == 0);
 	wp->entries[i].tree = tree;
-out:
-	free(bufs);
 }
 
 /* --- Public API --- */
@@ -520,6 +618,7 @@ wm_wallpaper_create(struct wm_server *server)
 
 	wp->server = server;
 	wp->active_index = 0;
+	wl_list_init(&wp->images);
 
 	/* Create wallpaper tree under the background layer */
 	wp->tree = wlr_scene_tree_create(server->layer_background);
@@ -572,6 +671,10 @@ wm_wallpaper_destroy(struct wm_wallpaper *wp)
 	/* The entries' trees go with it */
 	if (wp->tree)
 		wlr_scene_node_destroy(&wp->tree->node);
+
+	struct wm_wp_image *image, *tmp;
+	wl_list_for_each_safe(image, tmp, &wp->images, link)
+		destroy_image(image);
 
 	free(wp);
 }

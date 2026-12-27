@@ -340,6 +340,16 @@ test_pseudo_transparency = executable(
 )
 test('pseudo_transparency', test_pseudo_transparency)
 
+# --- test_wallpaper: which wallpapers are drawn, and how often ---
+test_wallpaper = executable(
+  'test_wallpaper',
+  files('test_wallpaper.c', '../src/wallpaper.c'),
+  include_directories: test_inc,
+  dependencies: [wayland_server, wlroots, server_protos, pangocairo, math],
+  install: false,
+)
+test('wallpaper', test_wallpaper)
+
 # --- test_xwayland_shape: what an X Shape leaves of a window ---
 if have_xwayland
   test_xwayland_shape = executable(
