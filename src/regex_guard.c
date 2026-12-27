@@ -67,8 +67,8 @@ wm_regex_is_sane(const char *str)
 		case '{': {
 			char *end;
 			long lo = strtol(p + 1, &end, 10);
-			if (end == p + 1)
-				break; /* literal '{' */
+			if (end == p + 1 && *end != ',')
+				break; /* literal '{' ({,m} is {0,m}) */
 			long hi = lo;
 			if (*end == ',') {
 				const char *h = end + 1;

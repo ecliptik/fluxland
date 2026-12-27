@@ -130,6 +130,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A window that is hidden and shown again by its program no longer comes
   back half fullscreen or maximized, and is placed like a new one.
 - Sticky windows are stacked with the others; they were always on top.
+- A window pattern with a large repetition that has no lower bound
+  (`a{,24622}`) is refused as the others are; it took gigabytes of memory.
 
 ## [2.0.1] - 2026-12-26
 
