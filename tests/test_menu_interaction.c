@@ -1067,6 +1067,9 @@ static bool wm_execute_action(struct wm_server *server,
 	return true;
 }
 
+/* What the next command does, if anything (Reconfigure destroys the menus) */
+static void (*stub_command_hook)(void);
+
 /* The last window-menu action and the window it was for */
 static enum wm_action stub_action_on;
 static struct wm_view *stub_action_target;
@@ -1100,6 +1103,8 @@ static bool wm_command_execute(struct wm_server *s, struct wm_command *cmd,
 	struct wm_view *target)
 {
 	(void)s; (void)cmd; (void)target;
+	if (stub_command_hook)
+		stub_command_hook();
 	stub_command_exec_count++;
 	return true;
 }
@@ -2389,6 +2394,43 @@ test_click_semantics(void)
 
 	wm_menu_destroy(menu);
 	printf("  PASS: click_semantics\n");
+}
+
+/* An item run with Control held keeps its menu, unless it destroys it */
+static struct wm_menu *doomed_menu;
+
+static void
+destroy_doomed_menu(void)
+{
+	wm_menu_destroy(doomed_menu);
+	doomed_menu = NULL;
+	stub_command_hook = NULL;
+}
+
+static void
+test_ctrl_click_destroys_menu(void)
+{
+	setup_server();
+	struct wm_menu *menu = menu_create(&test_server, "Test");
+	struct wm_menu_item *item = menu_item_create(WM_MENU_COMMAND, "R");
+	item->command = strdup("Reconfigure");
+	wl_list_insert(menu->items.prev, &item->link);
+	prepare_menu(menu, 100, 100);
+	double x = menu->x + menu->border_width + 5;
+	double y = menu->y + menu->items_y + menu->item_height / 2.0;
+
+	static int seat_dummy;
+	test_server.seat = (struct wlr_seat *)&seat_dummy;
+	g_kb_mods = WLR_MODIFIER_CTRL;
+	doomed_menu = menu;
+	stub_command_hook = destroy_doomed_menu;
+	wm_menu_handle_button_for(menu, x, y, BTN_LEFT, true);
+	assert(wm_menu_handle_button_for(menu, x, y, BTN_LEFT, false));
+	assert(!doomed_menu);
+	g_kb_mods = 0;
+	test_server.seat = NULL;
+
+	printf("  PASS: ctrl_click_destroys_menu\n");
 }
 
 /* --- Button click: outside closes menu --- */
@@ -6399,6 +6441,7 @@ main(void)
 	/* Button interaction */
 	test_button_activates_item();
 	test_click_semantics();
+	test_ctrl_click_destroys_menu();
 	test_button_outside_closes();
 	test_button_on_title();
 	test_button_toggle_submenu();

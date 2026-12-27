@@ -1133,6 +1133,9 @@ static struct {
 	double dx, dy;
 } menu_press;
 
+/* The menu whose item is being executed; NULL once it is destroyed */
+static struct wm_menu *running_menu;
+
 void
 wm_menu_hide(struct wm_menu *menu)
 {
@@ -1376,18 +1379,24 @@ menu_target(struct wm_menu *menu)
 static void execute_menu_item_now(struct wm_menu *menu,
 	struct wm_menu_item *item, struct wm_view *target, uint32_t button);
 
-static void
+/* Returns whether the menu is still there: Reconfigure, for one, destroys
+ * them all */
+static bool
 execute_menu_item_button(struct wm_menu *menu, struct wm_menu_item *item,
 	uint32_t button)
 {
 	if (!menu || !item) {
-		return;
+		return menu != NULL;
 	}
 	struct wm_server *server = menu->server;
 	struct wm_view *target = menu_target(menu);
+	running_menu = menu;
 	server->menu_executing = true;
 	execute_menu_item_now(menu, item, target, button);
 	server->menu_executing = false;
+	bool alive = running_menu == menu;
+	running_menu = NULL;
+	return alive;
 }
 
 static void
@@ -2158,8 +2167,8 @@ wm_menu_handle_button_for(struct wm_menu *root_menu, double lx, double ly,
 			execute_menu_item_button(hit_menu, item, button);
 		} else {
 			/* Toggles and such stay, showing what they did */
-			execute_menu_item_button(hit_menu, item, button);
-			if (hit_menu->visible)
+			if (execute_menu_item_button(hit_menu, item, button) &&
+			    hit_menu->visible)
 				menu_update_render(hit_menu);
 		}
 		return true;
@@ -2214,6 +2223,8 @@ wm_menu_destroy(struct wm_menu *menu)
 	}
 
 	wm_menu_hide(menu);
+	if (running_menu == menu)
+		running_menu = NULL;
 
 	struct wm_menu_item *item, *tmp;
 	wl_list_for_each_safe(item, tmp, &menu->items, link) {
