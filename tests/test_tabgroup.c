@@ -150,7 +150,8 @@ struct wm_view {
 	int unfocus_alpha;
 	struct wm_animation *animation;
 	struct wm_decoration *decoration;
-	bool minimized;
+	bool minimized, mapped;
+	uint64_t iconify_seq;
 };
 
 /* --- Stub tracking --- */
@@ -285,6 +286,7 @@ make_view(int idx, const char *title)
 	struct wm_view view;
 	memset(&view, 0, sizeof(view));
 	view.server = &test_server;
+	view.mapped = true;
 	view.xdg_toplevel = &test_toplevels[idx];
 	view.scene_tree = &test_trees[idx];
 	view.id = idx + 1;
@@ -579,6 +581,31 @@ test_remove_active_activates_next(void)
 
 	wm_tab_group_destroy(group);
 	printf("  PASS: remove_active_activates_next\n");
+}
+
+/* The tab that takes the place of one that is unmapped */
+static void
+test_remove_unmapped_returns_heir(void)
+{
+	reset_globals();
+	struct wm_view v1 = make_view(0, "v1");
+	struct wm_view v2 = make_view(1, "v2");
+
+	struct wm_tab_group *group = wm_tab_group_create(&v1);
+	wm_tab_group_add(group, &v2);
+	v1.x = 300;
+	v1.minimized = true;
+	v1.scene_tree->node.enabled = 0;
+	v1.mapped = false;
+
+	assert(wm_tab_group_remove(&v1) == &v2);
+	assert(!v1.tab_group && !v2.tab_group);
+	assert(v1.x == 300);
+	assert(v1.scene_tree->node.enabled == 0);
+	/* Where the group was, and minimized as it was */
+	assert(v2.x == 300 && v2.minimized);
+	assert(v2.scene_tree->node.enabled == 0);
+	printf("  PASS: remove_unmapped_returns_heir\n");
 }
 
 static void
@@ -1062,6 +1089,7 @@ main(void)
 	test_remove_offsets_position();
 	test_remove_shows_view();
 	test_remove_active_activates_next();
+	test_remove_unmapped_returns_heir();
 	test_remove_dissolves_at_one();
 	test_remove_no_group();
 	test_activate_switches_view();

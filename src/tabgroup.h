@@ -50,9 +50,10 @@ void wm_tab_group_add(struct wm_tab_group *group, struct wm_view *view);
  * The view's surface is made visible and it gets a slight position
  * offset so it doesn't perfectly overlap.  If the group becomes
  * empty, it is destroyed.  If the removed view was the active tab,
- * the next tab becomes active.
+ * the next tab becomes active: it is returned, for the caller to focus.
+ * An unmapped view just leaves.
  */
-void wm_tab_group_remove(struct wm_view *view);
+struct wm_view *wm_tab_group_remove(struct wm_view *view);
 
 /*
  * Switch the active (visible) tab in the group.

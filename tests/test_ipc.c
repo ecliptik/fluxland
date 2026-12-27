@@ -144,7 +144,8 @@ void wm_slit_toggle_hidden(struct wm_slit *s) { (void)s; }
 
 void wm_tab_group_next(struct wm_tab_group *g) { (void)g; }
 void wm_tab_group_prev(struct wm_tab_group *g) { (void)g; }
-void wm_tab_group_remove(struct wm_view *v) { (void)v; }
+struct wm_view *wm_tab_group_remove(struct wm_view *v)
+	{ (void)v; return NULL; }
 void wm_tab_group_move_left(struct wm_tab_group *g, struct wm_view *v)
 	{ (void)g; (void)v; }
 void wm_tab_group_move_right(struct wm_tab_group *g, struct wm_view *v)

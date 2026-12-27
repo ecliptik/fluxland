@@ -1290,7 +1290,8 @@ static struct wm_tab_group *
 wm_tab_group_create(struct wm_view *v) { (void)v; return NULL; }
 static void wm_tab_group_add(struct wm_tab_group *g,
 	struct wm_view *v) { (void)g; (void)v; }
-static void wm_tab_group_remove(struct wm_view *v) { (void)v; }
+static struct wm_view *wm_tab_group_remove(struct wm_view *v)
+	{ (void)v; return NULL; }
 static void wm_tab_group_activate(struct wm_tab_group *g,
 	struct wm_view *v) {
 	g_tab_activate_count++;

@@ -1456,7 +1456,8 @@ int wm_rules_remember_window(struct wm_view *v, const char *p) { (void)v; (void)
 
 void wm_tab_group_next(struct wm_tab_group *g) { (void)g; stub_tab_group_next_count++; }
 void wm_tab_group_prev(struct wm_tab_group *g) { (void)g; stub_tab_group_prev_count++; }
-void wm_tab_group_remove(struct wm_view *v) { (void)v; stub_tab_group_remove_count++; }
+struct wm_view *wm_tab_group_remove(struct wm_view *v)
+	{ (void)v; stub_tab_group_remove_count++; return NULL; }
 void wm_tab_group_move_left(struct wm_tab_group *g, struct wm_view *v) { (void)g; (void)v; stub_tab_group_move_left_count++; }
 void wm_tab_group_move_right(struct wm_tab_group *g, struct wm_view *v) { (void)g; (void)v; stub_tab_group_move_right_count++; }
 

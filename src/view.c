@@ -679,6 +679,10 @@ wm_view_unmap_common(struct wm_view *view)
 	if (view->server->snap_step.view == view)
 		wm_snap_step_forget(view->server);
 
+	/* No tab without a window: the next one takes the frame */
+	struct wm_view *heir = view->tab_group ?
+		wm_tab_group_remove(view) : NULL;
+
 	/* Cancel any running fade-in animation */
 	if (view->animation)
 		wm_animation_cancel(view->animation);
@@ -712,8 +716,12 @@ wm_view_unmap_common(struct wm_view *view)
 	}
 
 	/* If this was the focused view, focus the next one */
-	if (view == view->server->focused_view)
-		wm_focus_fallback(view->server, view);
+	if (view == view->server->focused_view) {
+		if (heir && !heir->minimized && !heir->focus_hidden)
+			wm_focus_view(heir, wm_view_surface(heir));
+		else
+			wm_focus_fallback(view->server, view);
+	}
 
 	/* Animate fade-out if configured, otherwise hide immediately */
 	if (view->server->config &&

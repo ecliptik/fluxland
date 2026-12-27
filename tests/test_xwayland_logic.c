@@ -1002,10 +1002,11 @@ wm_decoration_refresh_geometry(struct wm_decoration *d, struct wm_style *s)
 
 void wm_decoration_destroy(struct wm_decoration *d) { (void)d; }
 
-void
+struct wm_view *
 wm_tab_group_remove(struct wm_view *view)
 {
 	view->tab_group = NULL;
+	return NULL;
 }
 
 void

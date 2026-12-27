@@ -40,7 +40,8 @@ sync_view_to_group(struct wm_tab_group *group, struct wm_view *view)
 	/* Match size */
 	struct wlr_box geo;
 	wm_view_content_geometry(active, &geo);
-	wm_view_set_size(view, geo.width, geo.height);
+	if (geo.width > 0 && geo.height > 0)
+		wm_view_set_size(view, geo.width, geo.height);
 }
 
 /*
@@ -159,17 +160,28 @@ wm_tab_group_add(struct wm_tab_group *group, struct wm_view *view)
 		view->title ? view->title : "(untitled)", group->count);
 }
 
-void
+struct wm_view *
 wm_tab_group_remove(struct wm_view *view)
 {
 	assert(view);
 
 	struct wm_tab_group *group = view->tab_group;
 	if (!group) {
-		return;
+		return NULL;
 	}
 
-	bool was_active = (group->active_view == view);
+	/* The next tab takes the place of the current one, as it is:
+	 * minimized, or out of view on another output's workspace too */
+	struct wm_view *heir = NULL;
+	if (group->active_view == view && group->count > 1) {
+		struct wl_list *link = group->views.next;
+		if (link == &view->tab_link)
+			link = link->next;
+		heir = wl_container_of(link, heir, tab_link);
+		sync_view_to_group(group, heir);
+	}
+	bool minimized = view->minimized;
+	bool shown = view->scene_tree->node.enabled && !minimized;
 
 	/* Unlink from the group */
 	wl_list_remove(&view->tab_link);
@@ -177,28 +189,32 @@ wm_tab_group_remove(struct wm_view *view)
 	view->tab_group = NULL;
 	group->count--;
 
-	/* Make the detached view visible */
-	set_view_surface_visible(view, true);
-
-	/* Offset the detached view slightly so it doesn't overlap exactly */
-	view->x += 20;
-	view->y += 20;
-	wlr_scene_node_set_position(&view->scene_tree->node,
-		view->x, view->y);
+	/* Make the detached view visible, slightly offset so it doesn't
+	 * overlap exactly -- unless it leaves because it was unmapped */
+	if (view->mapped) {
+		set_view_surface_visible(view, true);
+		view->x += 20;
+		view->y += 20;
+		wlr_scene_node_set_position(&view->scene_tree->node,
+			view->x, view->y);
+	}
 
 	if (group->count == 0) {
 		/* Group is now empty, destroy it */
 		group->active_view = NULL;
 		wm_tab_group_destroy(group);
-		return;
+		return NULL;
 	}
 
-	if (was_active) {
-		/* Activate the next view in the list */
-		struct wm_view *next = wl_container_of(
-			group->views.next, next, tab_link);
-		group->active_view = next;
-		set_view_surface_visible(next, true);
+	if (heir) {
+		group->active_view = heir;
+		set_view_surface_visible(heir, shown);
+		if (minimized) {
+			heir->minimized = true;
+			heir->iconify_seq = view->iconify_seq;
+			wm_foreign_toplevel_set_minimized(heir, true);
+			wm_view_set_minimized_state(heir, true);
+		}
 	}
 
 	/* If only one view remains, dissolve the group */
@@ -208,7 +224,6 @@ wm_tab_group_remove(struct wm_view *view)
 		wl_list_remove(&last->tab_link);
 		wl_list_init(&last->tab_link);
 		last->tab_group = NULL;
-		set_view_surface_visible(last, true);
 		/* Update decoration (removes external tab bar) */
 		if (last->decoration && last->server->style) {
 			wm_decoration_update(last->decoration,
@@ -216,7 +231,7 @@ wm_tab_group_remove(struct wm_view *view)
 		}
 		free(group);
 		wlr_log(WLR_DEBUG, "%s", "dissolved single-view tab group");
-		return;
+		return heir;
 	}
 
 	/* Update active view's decoration */
@@ -228,6 +243,7 @@ wm_tab_group_remove(struct wm_view *view)
 
 	wlr_log(WLR_DEBUG, "removed view from tab group (count=%d)",
 		group->count);
+	return heir;
 }
 
 void
