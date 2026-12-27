@@ -836,6 +836,26 @@ TEST(test_remember_replaces_fluxland_1x_entry)
 	assert(strstr(text, "[app] (name=foot) (class=foot)"));
 }
 
+/* What the window has no state for stays in its entry */
+TEST(test_remember_keeps_other_lines)
+{
+	load("[app] (name=foot) (class=foot)\n  # mine\n  [Workspace] {3}\n"
+		"  [FocusHidden] {yes}\n  [Jump] {yes}\n  [sticky] {yes}\n"
+		"[end]\n[app] (class=other)\n  [Sticky] {yes}\n[end]\n");
+	struct wm_view v;
+	new_view(&v, "foot", NULL, "");
+	assert(wm_rules_remember_window(&v, APPS) == 0);
+	char *text = read_apps();
+	char *end = strstr(text, "[end]");
+	assert(strstr(text, "  # mine\n") < end);
+	assert(strstr(text, "[FocusHidden] {yes}") &&
+		strstr(text, "[FocusHidden] {yes}") < end);
+	assert(strstr(text, "[Jump] {yes}"));
+	assert(!strstr(text, "[Workspace] {3}"));
+	assert(!strstr(text, "[sticky] {yes}"));
+	assert(strstr(text, "[end]\n[app] (class=other)"));
+}
+
 TEST(test_remember_one_attribute)
 {
 	load("# mine\n[app] (class=other)\n  [Sticky] {yes}\n[end]\n");
@@ -892,6 +912,7 @@ main(void)
 	wm_rules_init(&rules);
 
 	run_test_bare_word_is_name();
+	run_test_remember_keeps_other_lines();
 	run_test_remember_one_attribute();
 	run_test_name_class_role_and_negation();
 	run_test_first_match_wins_and_transient();

@@ -348,6 +348,20 @@ remember_header(struct wm_view *view)
 	return buf;
 }
 
+/* The window's frame, all of it when it is shaded: Dimensions is the size it
+ * unshades to */
+static void
+remember_frame(struct wm_view *view, struct wlr_box *frame)
+{
+	struct wm_decoration *deco = view->decoration;
+	bool shaded = deco && deco->shaded;
+	if (shaded)
+		deco->shaded = false;
+	wm_view_frame_box(view, frame);
+	if (shaded)
+		deco->shaded = true;
+}
+
 static char *
 remember_block(struct wm_view *view, const char *header)
 {
@@ -366,7 +380,7 @@ remember_block(struct wm_view *view, const char *header)
 	fprintf(mem, "  [Layer]\t{%d}\n", wm_layer_fluxbox_number(view->layer));
 	if (!view->maximized && !view->fullscreen) {
 		struct wlr_box frame;
-		wm_view_frame_box(view, &frame);
+		remember_frame(view, &frame);
 		struct wlr_box area = out ? out->usable_area : (struct wlr_box){0};
 		fprintf(mem, "  [Dimensions]\t{%d %d}\n",
 			frame.width, frame.height);
@@ -412,7 +426,7 @@ remember_line(struct wm_view *view, enum wm_remember_attr attr, FILE *mem)
 {
 	struct wm_output *out = wm_output_for_view(view);
 	struct wlr_box frame, area = out ? out->usable_area : (struct wlr_box){0};
-	wm_view_frame_box(view, &frame);
+	remember_frame(view, &frame);
 	static const char *const deco[] = {
 		[WM_DECOR_NORMAL] = "NORMAL", [WM_DECOR_NONE] = "NONE",
 		[WM_DECOR_BORDER] = "BORDER", [WM_DECOR_TAB] = "TAB",
@@ -451,8 +465,7 @@ remember_line(struct wm_view *view, enum wm_remember_attr attr, FILE *mem)
 		break;
 	case WM_REM_MINIMIZED:
 		fprintf(mem, "  [Minimized]\t{%s}\n",
-			view->scene_tree && !view->scene_tree->node.enabled ?
-			"yes" : "no");
+			view->minimized ? "yes" : "no");
 		break;
 	case WM_REM_MAXIMIZED:
 		fprintf(mem, "  [Maximized]\t{%s}\n", view->maximized ? "yes" :
@@ -615,6 +628,23 @@ wm_rules_toggle_remembered(struct wm_view *view, const char *apps_path,
 	return ret;
 }
 
+/* A line of the replaced entry that the new one says nothing about: an
+ * attribute with no state to remember (Jump, FocusHidden...), a comment */
+static bool
+line_is_kept(const char *line, const char *block)
+{
+	const char *end = *line == '[' ? strchr(line, ']') : NULL;
+	if (!end)
+		return *line != '\0';
+	size_t n = (size_t)(end - line) + 1;
+	for (const char *p = block; (p = strchr(p, '\n')); ) {
+		p += 1 + strspn(p + 1, " \t");
+		if (strncasecmp(p, line, n) == 0)
+			return false;
+	}
+	return true;
+}
+
 int
 wm_rules_remember_window(struct wm_view *view, const char *apps_path)
 {
@@ -650,18 +680,26 @@ wm_rules_remember_window(struct wm_view *view, const char *apps_path)
 			snprintf(copy, sizeof(copy), "%s", line);
 			char *s = strip(copy);
 			if (skipping) {
-				if (strncasecmp(s, "[end]", 5) == 0)
+				if (strncasecmp(s, "[end]", 5) == 0) {
 					skipping = false;
+					fputs("[end]\n", out);
+				} else if (line_is_kept(s, block)) {
+					fputs(line, out);
+				}
 				continue;
 			}
 			if (!replaced && (strcmp(s, header) == 0 ||
 			    strcmp(s, legacy) == 0)) {
-				fputs(block, out);
+				/* Its [end] comes after what is kept */
+				fwrite(block, 1, strlen(block) -
+					strlen("[end]\n"), out);
 				replaced = skipping = true;
 				continue;
 			}
 			fputs(line, out);
 		}
+		if (skipping)
+			fputs("[end]\n", out);
 		free(line);
 		fclose(in);
 	}
