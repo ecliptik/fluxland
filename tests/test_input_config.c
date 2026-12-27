@@ -10,6 +10,7 @@
 
 #include <assert.h>
 #include <libinput.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -70,6 +71,20 @@ libinput_device_config_tap_set_enabled(struct libinput_device *d,
 {
 	d->tap = s == LIBINPUT_CONFIG_TAP_ENABLED;
 	return LIBINPUT_CONFIG_STATUS_SUCCESS;
+}
+
+enum libinput_config_tap_state
+libinput_device_config_tap_get_enabled(struct libinput_device *d)
+{
+	return d->tap == 1 ? LIBINPUT_CONFIG_TAP_ENABLED :
+		LIBINPUT_CONFIG_TAP_DISABLED;
+}
+
+enum libinput_config_tap_button_map
+libinput_device_config_tap_get_button_map(struct libinput_device *d)
+{
+	return d->tap_map == 1 ? LIBINPUT_CONFIG_TAP_MAP_LMR :
+		LIBINPUT_CONFIG_TAP_MAP_LRM;
 }
 
 enum libinput_config_status
@@ -241,6 +256,7 @@ rule(enum wm_input_scope scope, char *device)
 	r.accel_speed = NAN;
 	r.scroll_method = r.scroll_button = r.click_method = -1;
 	r.horizontal_scroll = -1;
+	r.tap_fingers = -1;
 	r.send_events = -1;
 	return r;
 }
@@ -418,6 +434,87 @@ test_horizontal_scroll(void)
 	printf("  PASS: horizontal_scroll\n");
 }
 
+static int
+dropped(struct libinput_device *d, const struct wm_input_rule *rules, int n,
+	uint32_t button)
+{
+	return wm_input_config_tap_dropped(d, "My Pad", rules, n, button);
+}
+
+static void
+test_tap_fingers(void)
+{
+	assert(wm_tap_fingers_parse("3") == 4);
+	assert(wm_tap_fingers_parse("1, 3") == 5);
+	assert(wm_tap_fingers_parse(" 1 2 3 ") == 7);
+	assert(wm_tap_fingers_parse("") == -1);
+	assert(wm_tap_fingers_parse("0") == -1);
+	assert(wm_tap_fingers_parse("12") == -1);
+	assert(wm_tap_fingers_parse("true") == -1);
+
+	struct libinput_device pad;
+	fake_init(&pad, true);
+	struct wm_input_rule rules[2];
+	rules[0] = rule(WM_INPUT_SCOPE_DEVICE, "My_Pad");
+	rules[1] = rule(WM_INPUT_SCOPE_TOUCHPAD, NULL);
+	rules[1].tap = rules[1].tap_drag = 1;
+
+	/* All of them, unless said: tapDrag as set */
+	wm_input_config_apply(&pad, "My Pad", rules, 2);
+	assert(pad.tap == 1 && pad.drag == 1);
+	assert(!dropped(&pad, rules, 2, BTN_LEFT));
+
+	/* Three only; they can't be told with drag on */
+	rules[1].tap_fingers = 4;
+	wm_input_config_apply(&pad, "My Pad", rules, 2);
+	assert(pad.tap == 1 && pad.drag == 0);
+	assert(dropped(&pad, rules, 2, BTN_LEFT) == 1);
+	assert(dropped(&pad, rules, 2, BTN_RIGHT) == 2);
+	assert(!dropped(&pad, rules, 2, BTN_MIDDLE));
+	assert(!dropped(&pad, rules, 2, BTN_SIDE));
+
+	/* The other map */
+	pad.tap_map = 1;
+	assert(dropped(&pad, rules, 2, BTN_MIDDLE) == 2);
+	assert(!dropped(&pad, rules, 2, BTN_RIGHT));
+	pad.tap_map = 0;
+
+	/* The device's own setting wins */
+	rules[0].tap_fingers = 1;
+	assert(!dropped(&pad, rules, 2, BTN_LEFT));
+	assert(dropped(&pad, rules, 2, BTN_MIDDLE) == 3);
+	rules[0].tap_fingers = -1;
+
+	/* Not tapping at all: every click is the button's */
+	pad.tap = 0;
+	assert(!dropped(&pad, rules, 2, BTN_LEFT));
+	pad.tap = 1;
+
+	/* Nor with buttons of its own, where they can't be told apart */
+	pad.click_methods = 0;
+	pad.drag = 1;
+	assert(!dropped(&pad, rules, 2, BTN_LEFT));
+	rules[1].tap_drag = -1;
+	wm_input_config_apply(&pad, "My Pad", rules, 2);
+	assert(pad.drag == 1);
+	printf("  PASS: tap_fingers\n");
+}
+
+static void
+test_is_tap(void)
+{
+	/* A tap of 90 ms, seen as the finger went up */
+	assert(wm_input_is_tap(1, 1000, 1090, 1091));
+	/* A click of the button while fluxland was busy: seen late */
+	assert(!wm_input_is_tap(1, 1000, 1090, 1300));
+	/* With two fingers the release is of the first one up */
+	assert(wm_input_is_tap(2, 1000, 1050, 1200));
+	assert(!wm_input_is_tap(2, 1000, 1050, 1400));
+	/* The clock going round */
+	assert(wm_input_is_tap(1, UINT32_MAX - 50, 30, 31));
+	printf("  PASS: is_tap\n");
+}
+
 int
 main(void)
 {
@@ -428,6 +525,8 @@ main(void)
 	test_specific_wins();
 	test_unsupported_settings_skipped();
 	test_horizontal_scroll();
+	test_tap_fingers();
+	test_is_tap();
 	printf("All input_config tests passed.\n");
 	return 0;
 }

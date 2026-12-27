@@ -496,6 +496,14 @@ wm_input_config_horizontal_scroll(struct libinput_device *d,
 	return false; /* turned off by a rule */
 }
 
+static int
+wm_input_config_tap_dropped(struct libinput_device *d, const char *name,
+	const struct wm_input_rule *rules, int count, uint32_t button)
+{
+	(void)d; (void)name; (void)rules; (void)count; (void)button;
+	return 1;
+}
+
 struct wm_server {
 	struct wlr_backend *backend;
 	struct wlr_cursor *cursor;
@@ -656,7 +664,9 @@ test_horizontal_scroll(void)
 	config.input_rules = &rule;
 	config.input_rule_count = 1;
 	assert(!wm_input_horizontal_scroll(&server, &device));
+	assert(wm_input_tap_dropped(&server, &device, 0x110) == 1);
 	g_is_libinput = false; /* a virtual pointer, say */
+	assert(wm_input_tap_dropped(&server, &device, 0x110) == 0);
 	assert(wm_input_horizontal_scroll(&server, &device));
 	printf("PASS: test_horizontal_scroll\n");
 }

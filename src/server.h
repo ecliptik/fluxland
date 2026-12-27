@@ -265,6 +265,13 @@ struct wm_server {
 	/* Auto-raise timer for focus-follows-mouse modes */
 	struct wl_event_source *auto_raise_timer;
 	struct wl_event_source *cursor_rebase_idle;	/* wm_cursor_rebase */
+	/* A press that may be of a tap left out by tapFingers: kept till its
+	 * release comes, or whatever is next (hold_tap() in cursor.c) */
+	struct {
+		struct wl_event_source *idle;	/* NULL when there is none */
+		int fingers;
+		struct wlr_pointer_button_event press;
+	} held_tap;
 	struct wm_view *auto_raise_view;
 
 	/* Managed windows */

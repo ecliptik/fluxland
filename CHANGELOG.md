@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `session.input.*.tapFingers` chooses which taps click on a clickpad: with
+  `tap: true` and `tapFingers: 3`, a tap with three fingers pastes the
+  selection (the synaptics driver's `TapButton3`) and one or two do nothing
+
 ### Fixed
 - The keyboard layout of the init (`session.xkb.*`) is used from the start;
   it was the default (`us`) until a `Reconfigure`

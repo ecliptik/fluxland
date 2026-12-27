@@ -1689,6 +1689,7 @@ test_input_rules(void)
 		"session.input.naturalScroll: true\n"
 		"session.input.touchpad.tap: true\n"
 		"session.input.touchpad.tapButtonMap: lmr\n"
+		"session.input.touchpad.tapFingers: 1, 3\n"
 		"session.input.touchpad.scrollMethod: twoFinger\n"
 		"session.input.touchpad.clickMethod: clickFinger\n"
 		"session.input.touchpad.horizontalScroll: false\n"
@@ -1717,6 +1718,7 @@ test_input_rules(void)
 	assert(all->natural_scroll == 1 && all->send_events == 2);
 	assert(all->tap == -1 && isnan(all->accel_speed));
 	assert(tp->tap == 1 && tp->tap_button_map == 1);
+	assert(tp->tap_fingers == 5 && all->tap_fingers == -1);
 	assert(tp->scroll_method == 1 && tp->click_method == 2);
 	assert(tp->natural_scroll == -1);
 	assert(tp->horizontal_scroll == 0 && all->horizontal_scroll == -1);
@@ -1728,6 +1730,7 @@ test_input_rules(void)
 	/* Reload replaces the rules instead of accumulating them */
 	write_file(TEST_INIT, "session.input.tap: false\n"
 		"session.input.accelSpeed: 3\n"
+		"session.input.tapFingers: 4\n"
 		"session.input.scrollMethod: sideways\n"
 		"session.input.bogus: 1\n");
 	config_load(c, TEST_INIT);
@@ -1736,6 +1739,7 @@ test_input_rules(void)
 	/* Out of range / unknown values leave libinput's default */
 	assert(isnan(c->input_rules[0].accel_speed));
 	assert(c->input_rules[0].scroll_method == -1);
+	assert(c->input_rules[0].tap_fingers == -1);
 	config_destroy(c);
 
 	printf("  PASS: test_input_rules\n");

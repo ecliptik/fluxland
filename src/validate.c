@@ -11,6 +11,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include "input_config.h"
 #include "config.h"
 #include "client_pattern.h"
 #include "mousebind.h"
@@ -559,6 +560,7 @@ static const struct init_key_spec input_settings[] = {
 	{"tapDrag", VT_BOOL, 0, 0, NULL},
 	{"tapDragLock", VT_BOOL, 0, 0, NULL},
 	{"tapButtonMap", VT_ENUM, 0, 0, valid_tap_maps},
+	{"tapFingers", VT_STRING, 0, 0, NULL}, /* 1, 2, 3; below */
 	{"naturalScroll", VT_BOOL, 0, 0, NULL},
 	{"leftHanded", VT_BOOL, 0, 0, NULL},
 	{"disableWhileTyping", VT_BOOL, 0, 0, NULL},
@@ -738,6 +740,13 @@ validate_init_file(const char *path, struct config_result *result)
 		bool input_key = strncmp(key, "session.input.", 14) == 0;
 		const struct init_key_spec *spec = input_key ?
 			find_input_setting(key) : find_init_key(key);
+		if (input_key && spec && strcasecmp(spec->key, "tapFingers") == 0) {
+			if (wm_tap_fingers_parse(value) < 0)
+				config_result_add_error(result, path, lineno,
+					"'%s' expects numbers of fingers from 1 "
+					"to 3, got '%s'", key, value);
+			continue;
+		}
 		if (input_key && spec && strcasecmp(spec->key, "accelSpeed") == 0) {
 			char *end;
 			double v = strtod(value, &end);

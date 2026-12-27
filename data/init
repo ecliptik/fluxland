@@ -129,6 +129,7 @@ session.screen0.toolbar.widthPercent: 72
 # non-alphanumeric character replaced by _). See fluxland-init(5).
 
 # session.input.touchpad.tap: true
+# session.input.touchpad.tapFingers: 3
 # session.input.touchpad.naturalScroll: true
 # session.input.touchpad.disableWhileTyping: true
 # session.input.touchpad.clickMethod: clickFinger

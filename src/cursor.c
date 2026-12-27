@@ -48,6 +48,7 @@
 #include "render.h"
 #include "idle.h"
 #include "input.h"
+#include "input_config.h"
 #include "menu.h"
 #include "mousebind.h"
 #include "output.h"
@@ -757,6 +758,72 @@ wm_cursor_rebase(struct wm_server *server)
 			server->wl_event_loop, rebase_now, server);
 }
 
+static void process_cursor_button(struct wm_server *server,
+	struct wlr_pointer_button_event *event);
+
+/* The press kept by hold_tap() was a click: it goes on its way */
+static void
+held_press_idle(void *data)
+{
+	struct wm_server *server = data;
+	server->held_tap.idle = NULL;
+	struct wlr_pointer_button_event press = server->held_tap.press;
+	process_cursor_button(server, &press);
+	wlr_seat_pointer_notify_frame(server->seat);
+}
+
+static void
+release_held_press(struct wm_server *server)
+{
+	if (!server->held_tap.idle)
+		return;
+	wl_event_source_remove(server->held_tap.idle);
+	held_press_idle(server);
+}
+
+/*
+ * Leave out the taps that tapFingers doesn't list. Whether a press is of a
+ * tap shows only by its release coming along with it, so a press that may
+ * be is kept until the events that are there have been handled: no time
+ * that can be noticed. Returns true if the event is dealt with.
+ */
+static bool
+hold_tap(struct wm_server *server, struct wlr_pointer_button_event *event)
+{
+	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED &&
+	    server->held_tap.idle &&
+	    server->held_tap.press.pointer == event->pointer &&
+	    server->held_tap.press.button == event->button) {
+		struct timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		uint32_t now = (uint32_t)((uint64_t)ts.tv_sec * 1000 +
+			(uint64_t)ts.tv_nsec / 1000000);
+		if (wm_input_is_tap(server->held_tap.fingers,
+				server->held_tap.press.time_msec,
+				event->time_msec, now)) {
+			wl_event_source_remove(server->held_tap.idle);
+			server->held_tap.idle = NULL;
+			return true;
+		}
+	}
+	release_held_press(server);
+
+	if (event->state != WL_POINTER_BUTTON_STATE_PRESSED ||
+	    !event->pointer || !server->wl_event_loop)
+		return false;
+	int fingers = wm_input_tap_dropped(server, &event->pointer->base,
+		event->button);
+	if (fingers == 0)
+		return false;
+	server->held_tap.idle = wl_event_loop_add_idle(server->wl_event_loop,
+		held_press_idle, server);
+	if (!server->held_tap.idle)
+		return false;
+	server->held_tap.fingers = fingers;
+	server->held_tap.press = *event;
+	return true;
+}
+
 static void
 handle_cursor_motion(struct wl_listener *listener, void *data)
 {
@@ -764,6 +831,7 @@ handle_cursor_motion(struct wl_listener *listener, void *data)
 		wl_container_of(listener, server, cursor_motion);
 	struct wlr_pointer_motion_event *event = data;
 
+	release_held_press(server);
 	wm_idle_notify_activity(server);
 
 	/* Pointer constraints of the surface under it: locked stays put,
@@ -816,6 +884,7 @@ handle_cursor_motion_absolute(struct wl_listener *listener, void *data)
 		wl_container_of(listener, server, cursor_motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
 
+	release_held_press(server);
 	wm_idle_notify_activity(server);
 	wlr_cursor_warp_absolute(server->cursor, &event->pointer->base,
 		event->x, event->y);
@@ -933,7 +1002,14 @@ handle_cursor_button(struct wl_listener *listener, void *data)
 {
 	struct wm_server *server =
 		wl_container_of(listener, server, cursor_button);
-	struct wlr_pointer_button_event *event = data;
+	if (!hold_tap(server, data))
+		process_cursor_button(server, data);
+}
+
+static void
+process_cursor_button(struct wm_server *server,
+	struct wlr_pointer_button_event *event)
+{
 	struct wm_mouse_state *ms = &server->mouse_state;
 
 	wm_idle_notify_activity(server);
@@ -1578,6 +1654,7 @@ handle_cursor_axis(struct wl_listener *listener, void *data)
 		wl_container_of(listener, server, cursor_axis);
 	struct wlr_pointer_axis_event *event = data;
 
+	release_held_press(server);
 	/* Turned off for this device (horizontalScroll) */
 	if (event->orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL &&
 	    !wm_input_horizontal_scroll(server, &event->pointer->base))
@@ -1700,6 +1777,10 @@ wm_cursor_finish(struct wm_server *server)
 	if (server->cursor_rebase_idle) {
 		wl_event_source_remove(server->cursor_rebase_idle);
 		server->cursor_rebase_idle = NULL;
+	}
+	if (server->held_tap.idle) {
+		wl_event_source_remove(server->held_tap.idle);
+		server->held_tap.idle = NULL;
 	}
 	wl_list_remove(&server->cursor_motion.link);
 	wl_list_remove(&server->cursor_motion_absolute.link);

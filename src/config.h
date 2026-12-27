@@ -138,6 +138,8 @@ struct wm_input_rule {
 	int tap_drag;              /* bool */
 	int tap_drag_lock;         /* bool */
 	int tap_button_map;        /* 0 lrm, 1 lmr */
+	int tap_fingers;           /* bit n-1: a tap with n fingers clicks;
+				    * fluxland's own, not libinput's */
 	int natural_scroll;        /* bool */
 	int left_handed;           /* bool */
 	int disable_while_typing;  /* bool */

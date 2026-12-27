@@ -69,6 +69,7 @@
 #define WM_GAMMA_CONTROL_H
 #define WM_IDLE_H
 #define WM_INPUT_H
+#define WM_INPUT_CONFIG_H
 #define WM_IPC_H
 #define WM_KEYBIND_H
 #define WM_MOUSEBIND_H
@@ -95,7 +96,9 @@
 #define WM_XWAYLAND_H
 #define WM_DRM_LEASE_H
 #define WM_DRM_SYNCOBJ_H
+#define WM_INPUT_CONFIG_H
 #define WM_INPUT_H
+#define WM_INPUT_CONFIG_H
 #define WM_KEYBOARD_H
 #define WM_LAYER_SHELL_H
 struct wlr_surface;
@@ -195,12 +198,17 @@ wl_event_loop_add_timer(struct wl_event_loop *loop,
 	return NULL;
 }
 
+static void (*g_idle_func)(void *);
+static void *g_idle_data;
+
 static inline struct wl_event_source *
 wl_event_loop_add_idle(struct wl_event_loop *loop, void (*func)(void *),
 	void *data)
 {
-	(void)loop; (void)func; (void)data;
-	return NULL;
+	(void)loop;
+	g_idle_func = func;
+	g_idle_data = data;
+	return (struct wl_event_source *)&g_idle_func;
 }
 
 static inline int
@@ -1026,6 +1034,11 @@ struct wm_server {
 
 	struct wl_event_source *auto_raise_timer;
 	struct wl_event_source *cursor_rebase_idle;
+	struct {
+		struct wl_event_source *idle;
+		int fingers;
+		struct wlr_pointer_button_event press;
+	} held_tap;
 	struct wm_view *auto_raise_view;
 
 	struct wl_list views;
@@ -1744,6 +1757,26 @@ wm_input_horizontal_scroll(struct wm_server *server,
 {
 	(void)server; (void)device;
 	return g_horizontal_scroll;
+}
+
+/* --- input.c, input_config.c: tapFingers of the device --- */
+static int g_tap_dropped;	/* the fingers of the taps left out */
+static bool g_is_tap;
+
+static int
+wm_input_tap_dropped(struct wm_server *server,
+	struct wlr_input_device *device, uint32_t button)
+{
+	(void)server; (void)device;
+	return button == 0x110 ? g_tap_dropped : 0;
+}
+
+static bool
+wm_input_is_tap(int fingers, uint32_t press, uint32_t release, uint32_t now)
+{
+	(void)press; (void)release; (void)now;
+	assert(fingers == g_tap_dropped);
+	return g_is_tap;
 }
 
 #include "pixel_buffer.c"
@@ -3175,6 +3208,71 @@ test_handle_cursor_button_press(void)
 }
 
 /*
+ * tapFingers: a press and release that are a tap left out never get
+ * anywhere; any other press is only kept till what comes next.
+ */
+static void
+test_handle_cursor_button_tap(void)
+{
+	setup_with_cursor_init();
+	struct wlr_pointer ptr = {0};
+	struct wlr_pointer_button_event press = {
+		.pointer = &ptr, .time_msec = 3000, .button = 0x110,
+		.state = WL_POINTER_BUTTON_STATE_PRESSED,
+	}, release = press;
+	release.time_msec = 3090;
+	release.state = WL_POINTER_BUTTON_STATE_RELEASED;
+	struct wl_listener *button = &test_server.cursor_button;
+	struct wm_mouse_state *ms = &test_server.mouse_state;
+	test_server.wl_event_loop = (struct wl_event_loop *)&ptr;
+	test_cursor.x = 500;
+	test_cursor.y = 400;
+	reset_globals();
+	g_tap_dropped = 1;
+
+	/* A tap */
+	g_is_tap = true;
+	button->notify(button, &press);
+	assert(!ms->button_pressed && test_server.held_tap.idle);
+	button->notify(button, &release);
+	assert(ms->pressed_button == 0 && !test_server.held_tap.idle);
+
+	/* The button: nothing else comes with the press */
+	button->notify(button, &press);
+	assert(!ms->button_pressed);
+	g_idle_func(g_idle_data);
+	assert(ms->button_pressed && ms->pressed_button == 0x110);
+	assert(!test_server.held_tap.idle);
+	button->notify(button, &release);
+	assert(!ms->button_pressed);
+
+	/* A motion after the press finds it done */
+	struct wlr_pointer_motion_event motion = {
+		.pointer = &ptr, .time_msec = 3010, .delta_x = 1 };
+	button->notify(button, &press);
+	test_server.cursor_motion.notify(&test_server.cursor_motion, &motion);
+	assert(ms->button_pressed && !test_server.held_tap.idle);
+	button->notify(button, &release);
+	assert(!ms->button_pressed);
+
+	/* A click that came together, but isn't a tap */
+	g_is_tap = false;
+	ms->pressed_button = 0;
+	button->notify(button, &press);
+	button->notify(button, &release);
+	assert(ms->pressed_button == 0x110 && !ms->button_pressed);
+	assert(!test_server.held_tap.idle);
+
+	/* Taps that click aren't held */
+	g_tap_dropped = 0;
+	button->notify(button, &press);
+	assert(ms->button_pressed);
+	test_server.wl_event_loop = NULL;
+	teardown_cursor_init();
+	printf("  PASS: handle_cursor_button_tap\n");
+}
+
+/*
  * Test 66: handle_cursor_button release clears mouse state.
  */
 static void
@@ -4273,6 +4371,7 @@ main(void)
 	test_handle_cursor_motion();
 	test_handle_cursor_motion_absolute();
 	test_handle_cursor_button_press();
+	test_handle_cursor_button_tap();
 	test_handle_cursor_button_release();
 	test_handle_cursor_button_locked();
 	test_handle_cursor_button_double_click();

@@ -163,6 +163,7 @@ test_input_settings(void)
 		"session.input.naturalScroll: true\n"
 		"session.input.touchpad.tap: yes\n"
 		"session.input.touchpad.horizontalScroll: false\n"
+		"session.input.touchpad.tapFingers: 3\n"
 		"session.input.pointer.accelSpeed: -0.3\n"
 		"session.input.device.SynPS_2_Synaptics_TouchPad.clickMethod: "
 		"clickFinger\n"
@@ -176,6 +177,7 @@ test_input_settings(void)
 	write_file(TEST_INIT,
 		"session.input.tap: maybe\n"           /* bad bool */
 		"session.input.horizontalScroll: 2\n"  /* bad bool */
+		"session.input.tapFingers: 13\n"       /* not 1 to 3 */
 		"session.input.accelSpeed: 2\n"        /* out of range */
 		"session.input.scrollMethod: diagonal\n" /* bad enum */
 		"session.input.tapp: true\n"           /* unknown setting */
@@ -183,7 +185,7 @@ test_input_settings(void)
 	);
 	config_result_init(&result);
 	validate_init_file(TEST_INIT, &result);
-	assert(result.count == 6);
+	assert(result.count == 7);
 	assert(config_result_has_errors(&result));
 	config_result_destroy(&result);
 	printf("  PASS: test_input_settings\n");

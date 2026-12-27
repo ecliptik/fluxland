@@ -35,6 +35,11 @@ void wm_input_apply_config(struct wm_server *server);
 bool wm_input_horizontal_scroll(struct wm_server *server,
 	struct wlr_input_device *device);
 
+/* The fingers of a tap that makes this button, if such taps of the device
+ * are left out (session.input.*.tapFingers); 0 if not */
+int wm_input_tap_dropped(struct wm_server *server,
+	struct wlr_input_device *device, uint32_t button);
+
 /* Which session.switch.* command a switch flip runs */
 enum wm_switch_event wm_switch_event_for(enum wlr_switch_type type,
 	enum wlr_switch_state state);

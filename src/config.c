@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "config.h"
+#include "input_config.h"
 #include "mousebind.h"
 #include "i18n.h"
 #include "rcparser.h"
@@ -1386,6 +1387,7 @@ input_rule_init(struct wm_input_rule *r)
 	memset(r, 0, sizeof(*r));
 	r->tap = r->tap_drag = r->tap_drag_lock = -1;
 	r->tap_button_map = -1;
+	r->tap_fingers = -1;
 	r->natural_scroll = r->left_handed = -1;
 	r->disable_while_typing = r->middle_emulation = -1;
 	r->accel_profile = -1;
@@ -1482,6 +1484,8 @@ set_input_setting(struct wm_input_rule *r, const char *name,
 		r->tap_drag_lock = parse_tristate_bool(val);
 	else if (strcasecmp(name, "tapButtonMap") == 0)
 		r->tap_button_map = parse_choice(val, tap_maps, 2);
+	else if (strcasecmp(name, "tapFingers") == 0)
+		r->tap_fingers = wm_tap_fingers_parse(val);
 	else if (strcasecmp(name, "naturalScroll") == 0)
 		r->natural_scroll = parse_tristate_bool(val);
 	else if (strcasecmp(name, "leftHanded") == 0)

@@ -11,6 +11,7 @@
 
 #include <ctype.h>
 #include <libinput.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <string.h>
 
@@ -140,6 +141,51 @@ wm_input_device_is_touchpad(struct libinput_device *d)
 	return libinput_device_config_tap_get_finger_count(d) > 0;
 }
 
+#define TAP_FINGERS_ALL 7
+
+/* How specific a rule is, for this device: 0 if it isn't for it */
+static int
+rule_rank(const struct wm_input_rule *r, const char *key, bool touchpad)
+{
+	if (r->scope == WM_INPUT_SCOPE_ALL)
+		return 1;
+	if (r->scope == (touchpad ? WM_INPUT_SCOPE_TOUCHPAD :
+			WM_INPUT_SCOPE_POINTER))
+		return 2;
+	if (r->scope == WM_INPUT_SCOPE_DEVICE && r->device &&
+	    strcmp(r->device, key) == 0)
+		return 3;
+	return 0;
+}
+
+/* The taps that click (tapFingers), as bits */
+static int
+tap_fingers(struct libinput_device *d, const char *name,
+	const struct wm_input_rule *rules, int count)
+{
+	/* Only where a click of the button comes at once, on clickpads (the
+	 * ones with button areas): with buttons of its own, a touchpad waits
+	 * to see whether left and right are pressed together, and a quick
+	 * click then looks like a tap */
+	if (!wm_input_device_is_touchpad(d) ||
+	    !(libinput_device_config_click_get_methods(d) &
+	      LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS))
+		return TAP_FINGERS_ALL;
+
+	char key[256];
+	wm_input_device_key(name, key, sizeof(key));
+	int best = 0, fingers = TAP_FINGERS_ALL;
+	for (int i = 0; i < count; i++) {
+		int rank = rules[i].tap_fingers < 0 ? 0 :
+			rule_rank(&rules[i], key, true);
+		if (rank > best) {
+			best = rank;
+			fingers = rules[i].tap_fingers;
+		}
+	}
+	return fingers;
+}
+
 void
 wm_input_config_apply(struct libinput_device *d, const char *name,
 	const struct wm_input_rule *rules, int count)
@@ -163,6 +209,12 @@ wm_input_config_apply(struct libinput_device *d, const char *name,
 		    rules[i].device && strcmp(rules[i].device, key) == 0)
 			apply_rule(d, &rules[i]);
 	}
+
+	/* Taps are told from clicks by their release coming with the press,
+	 * which tapDrag holds back (see wm_input_is_tap()) */
+	if (tap_fingers(d, name, rules, count) != TAP_FINGERS_ALL)
+		libinput_device_config_tap_set_drag_enabled(d,
+			LIBINPUT_CONFIG_DRAG_DISABLED);
 }
 
 bool
@@ -177,22 +229,39 @@ wm_input_config_horizontal_scroll(struct libinput_device *d,
 	int best = 0;
 	bool on = true;
 	for (int i = 0; i < count; i++) {
-		const struct wm_input_rule *r = &rules[i];
-		int rank = 0;
-		if (r->horizontal_scroll < 0)
-			continue;
-		if (r->scope == WM_INPUT_SCOPE_ALL)
-			rank = 1;
-		else if (r->scope == (touchpad ? WM_INPUT_SCOPE_TOUCHPAD :
-				WM_INPUT_SCOPE_POINTER))
-			rank = 2;
-		else if (r->scope == WM_INPUT_SCOPE_DEVICE && r->device &&
-		    strcmp(r->device, key) == 0)
-			rank = 3;
+		int rank = rules[i].horizontal_scroll < 0 ? 0 :
+			rule_rank(&rules[i], key, touchpad);
 		if (rank > best) {
 			best = rank;
-			on = r->horizontal_scroll;
+			on = rules[i].horizontal_scroll;
 		}
 	}
 	return on;
+}
+
+int
+wm_input_config_tap_dropped(struct libinput_device *d, const char *name,
+	const struct wm_input_rule *rules, int count, uint32_t button)
+{
+	int fingers = tap_fingers(d, name, rules, count);
+	if (fingers == TAP_FINGERS_ALL ||
+	    libinput_device_config_tap_get_enabled(d) !=
+	    LIBINPUT_CONFIG_TAP_ENABLED)
+		return 0;
+
+	bool lmr = libinput_device_config_tap_get_button_map(d) ==
+		LIBINPUT_CONFIG_TAP_MAP_LMR;
+	int n = button == BTN_LEFT ? 1 :
+		button == BTN_RIGHT ? (lmr ? 3 : 2) :
+		button == BTN_MIDDLE ? (lmr ? 2 : 3) : 0;
+	return n > 0 && !(fingers & (1 << (n - 1))) ? n : 0;
+}
+
+bool
+wm_input_is_tap(int fingers, uint32_t press, uint32_t release, uint32_t now)
+{
+	/* With several fingers the release is as of the first one up; the
+	 * last may be up to libinput's tap timeout behind it */
+	uint32_t late = now - release;
+	return release - press < 1000 && late <= (fingers > 1 ? 220 : 40);
 }

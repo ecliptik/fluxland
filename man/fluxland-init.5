@@ -897,6 +897,19 @@ Tap to click, tap and drag, and drag lock (true/false; touchpads).
 (one/two/three fingers = left/right/middle) or
 .IR lmr .
 .TP
+.B tapFingers
+The taps that click, by their number of fingers: any of
+.IR 1 ", " 2 " and " 3 ,
+separated by spaces (default: all of them). With
+.B tap
+on and
+.I 3
+here, a tap with three fingers is a middle click, which pastes the selected
+text, and taps with one or two do nothing. Clicks of the button itself are
+not affected. Clickpads only (touchpads that are their own button); turns
+.B tapDrag
+off when it leaves any out.
+.TP
 .B naturalScroll
 Content follows the fingers (true/false).
 .TP
