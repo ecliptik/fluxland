@@ -1509,6 +1509,20 @@ handle_cursor_hold_end(struct wl_listener *listener, void *data)
 		event->time_msec, event->cancelled);
 }
 
+/* The binding for a wheel button where the pointer is, and the window there */
+static struct wm_mousebind *
+find_wheel_binding(struct wm_server *server, uint32_t button,
+	struct wm_view **view)
+{
+	*view = NULL;
+	uint32_t ctx = pointer_context(server, view);
+	uint32_t mods = get_keyboard_modifiers(server);
+	struct wm_mousebind *bind = mousebind_find(&server->mousebindings,
+		ctx, WM_MOUSE_PRESS, button, mods);
+	return bind ? bind : mousebind_find(&server->mousebindings, ctx,
+		WM_MOUSE_CLICK, button, mods);
+}
+
 /*
  * A mouse wheel step as Fluxbox sees it: a press of button 4 (up), 5
  * (down), 6 (left) or 7 (right). If a Mouse or Click binding takes it,
@@ -1531,13 +1545,7 @@ handle_wheel_binding(struct wm_server *server,
 			WM_BUTTON_WHEEL_RIGHT);
 
 	struct wm_view *view = NULL;
-	uint32_t ctx = pointer_context(server, &view);
-	uint32_t mods = get_keyboard_modifiers(server);
-	struct wm_mousebind *bind = mousebind_find(&server->mousebindings,
-		ctx, WM_MOUSE_PRESS, button, mods);
-	if (!bind)
-		bind = mousebind_find(&server->mousebindings, ctx,
-			WM_MOUSE_CLICK, button, mods);
+	struct wm_mousebind *bind = find_wheel_binding(server, button, &view);
 	struct wm_mouse_state *ms = &server->mouse_state;
 	int axis = vertical ? 0 : 1;
 	if (!bind) {
@@ -1550,11 +1558,14 @@ handle_wheel_binding(struct wm_server *server,
 	if ((acc < 0) != (event->delta_discrete < 0))
 		acc = 0;
 	acc += event->delta_discrete;
-	while (acc >= 120 || acc <= -120) {
+	ms->wheel_steps[axis] = acc % 120;
+	/* Each step is a press of its own: what the one before ran may have
+	 * read the keys file again, or closed the window */
+	for (int steps = abs(acc / 120); steps > 0 && bind; steps--) {
 		execute_mousebind(server, bind, view);
-		acc += acc > 0 ? -120 : 120;
+		if (steps > 1)
+			bind = find_wheel_binding(server, button, &view);
 	}
-	ms->wheel_steps[axis] = acc;
 	return true;
 }
 

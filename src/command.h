@@ -68,6 +68,11 @@ struct wm_command {
 	struct wm_command *else_cmd;    /* If */
 	int delay_us;                   /* Delay */
 	int repeat_rate;                /* Repeat: per second; 0, the default */
+
+	/* Being executed (how deep), and destroyed meanwhile: a binding can
+	 * run Reconfigure or BindKey, which free all the bindings */
+	int running;
+	bool destroyed;
 };
 
 /* Parse "Action [args]". Returns NULL for unknown or malformed commands. */
@@ -77,6 +82,7 @@ struct wm_command *wm_command_parse(const char *str);
 struct wm_command *wm_command_create(enum wm_action action,
 	const char *argument);
 
+/* Free it; if it is being executed, when that ends. */
 void wm_command_destroy(struct wm_command *cmd);
 
 /* Parse a condition expression, e.g. "Matches (title=foo)". */

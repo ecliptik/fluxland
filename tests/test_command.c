@@ -485,6 +485,33 @@ test_toggle(void)
 	printf("  PASS: toggle\n");
 }
 
+static struct wm_command *reloaded;
+
+static void
+destroy_running(struct wm_view *target)
+{
+	(void)target;
+	/* As Reconfigure does: all bindings go, the running one too */
+	wm_command_destroy(reloaded);
+	reloaded = NULL;
+	on_action = NULL;
+}
+
+static void
+test_destroyed_while_running(void)
+{
+	reset();
+	reloaded = wm_command_parse(
+		"MacroCmd {MacroCmd {Reconfigure} {Raise}} {Lower}");
+	assert(reloaded);
+	on_action = destroy_running;
+	assert(wm_command_execute(&server, reloaded, NULL));
+	assert(!reloaded);
+	assert(call_count == 3);
+	assert(calls[2].action == WM_ACTION_LOWER);
+	printf("  PASS: destroyed_while_running\n");
+}
+
 static void
 test_if_uses_target_then_focused(void)
 {
@@ -690,6 +717,7 @@ main(void)
 
 	test_macro_nested_with_target();
 	test_toggle();
+	test_destroyed_while_running();
 	test_if_uses_target_then_focused();
 	test_foreach_fluxbox_and_legacy_order();
 	test_foreach_survives_closed_windows();

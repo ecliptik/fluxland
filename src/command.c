@@ -285,6 +285,10 @@ wm_command_destroy(struct wm_command *cmd)
 {
 	if (!cmd)
 		return;
+	if (cmd->running > 0) {
+		cmd->destroyed = true;
+		return;
+	}
 	free(cmd->argument);
 	for (int i = 0; i < cmd->child_count; i++)
 		wm_command_destroy(cmd->children[i]);
@@ -729,13 +733,10 @@ execute_foreach(struct wm_server *server, struct wm_command *cmd)
 	return true;
 }
 
-bool
-wm_command_execute(struct wm_server *server, struct wm_command *cmd,
+static bool
+execute(struct wm_server *server, struct wm_command *cmd,
 	struct wm_view *target)
 {
-	if (!cmd)
-		return false;
-
 	switch (cmd->action) {
 	case WM_ACTION_MACRO_CMD: {
 		bool ok = true;
@@ -775,6 +776,21 @@ wm_command_execute(struct wm_server *server, struct wm_command *cmd,
 		return wm_execute_action_on(server, cmd->action,
 			cmd->argument, target);
 	}
+}
+
+bool
+wm_command_execute(struct wm_server *server, struct wm_command *cmd,
+	struct wm_view *target)
+{
+	if (!cmd)
+		return false;
+	/* (Its nested commands are freed with it, so it is enough that each
+	 * outlives its own execution) */
+	cmd->running++;
+	bool ok = execute(server, cmd, target);
+	if (--cmd->running == 0 && cmd->destroyed)
+		wm_command_destroy(cmd);
+	return ok;
 }
 
 bool
