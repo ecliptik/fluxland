@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--import-fluxbox` copies the `scripts` directory, if there is one: the
   keys that run its programs were pointed at a copy that wasn't made.
   Programs in the directories it copies stay executable
+- Unlocking the screen with one of fluxland's own dialogs open (Set Workspace
+  Name, Run Command) crashed; so could closing an X11 menu
 
 ## [2.0.1] - 2026-12-26
 

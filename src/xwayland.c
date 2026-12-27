@@ -1226,12 +1226,13 @@ handle_unmanaged_unmap(struct wl_listener *listener, void *data)
 	/* Give the keyboard back to the focused window */
 	if (server->seat->keyboard_state.focused_surface ==
 	    u->xsurface->surface) {
-		struct wm_view *focused = server->focused_view;
-		if (focused) {
+		/* (an internal window, a dialog, has no surface) */
+		struct wlr_surface *surface = server->focused_view ?
+			wm_view_surface(server->focused_view) : NULL;
+		if (surface) {
 			struct wlr_keyboard *kb =
 				wlr_seat_get_keyboard(server->seat);
-			wlr_seat_keyboard_notify_enter(server->seat,
-				wm_view_surface(focused),
+			wlr_seat_keyboard_notify_enter(server->seat, surface,
 				kb ? kb->keycodes : NULL,
 				kb ? kb->num_keycodes : 0,
 				kb ? &kb->modifiers : NULL);

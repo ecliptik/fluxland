@@ -251,10 +251,11 @@ handle_lock_unlock(struct wl_listener *listener, void *data)
 	wl_list_init(&lock->lock_unlock.link);
 	wl_list_init(&lock->lock_destroy.link);
 
-	/* Restore keyboard focus to the previously focused view */
-	if (lock->server->focused_view) {
-		struct wlr_surface *surface =
-			wm_view_surface(lock->server->focused_view);
+	/* Restore keyboard focus to the previously focused view; an internal
+	 * window (a dialog) has no surface and types by itself */
+	struct wlr_surface *surface = lock->server->focused_view ?
+		wm_view_surface(lock->server->focused_view) : NULL;
+	if (surface) {
 		struct wlr_keyboard *kb =
 			wlr_seat_get_keyboard(lock->server->seat);
 		if (kb) {

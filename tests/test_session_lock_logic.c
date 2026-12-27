@@ -891,6 +891,38 @@ test_unlock_with_focused_view_and_keyboard(void)
 	printf("  PASS: test_unlock_with_focused_view_and_keyboard\n");
 }
 
+/* An internal window (a dialog) has no surface to enter: wlroots asserts */
+static void
+test_unlock_with_internal_view(void)
+{
+	struct wm_server server;
+	setup_server(&server);
+	stub_manager_ret = &g_manager;
+	wm_session_lock_init(&server);
+
+	struct wm_view view = { .xdg_toplevel = NULL };
+	server.focused_view = &view;
+	struct wlr_keyboard kb = {0};
+	stub_keyboard_ret = &kb;
+
+	struct wlr_session_lock_v1 lock;
+	wl_signal_init(&lock.events.new_surface);
+	wl_signal_init(&lock.events.unlock);
+	wl_signal_init(&lock.events.destroy);
+	emit_signal(&g_manager.events.new_lock, &lock);
+
+	reset_counters();
+	emit_signal(&lock.events.unlock, NULL);
+
+	assert(server.session_lock.locked == false);
+	assert(kb_notify_enter_count == 0);
+	assert(kb_clear_focus_count == 1);
+
+	stub_keyboard_ret = NULL;
+	wm_session_lock_finish(&server);
+	printf("  PASS: test_unlock_with_internal_view\n");
+}
+
 static void
 test_unlock_no_focused_view(void)
 {
@@ -1556,6 +1588,7 @@ main(void)
 	test_lock_surface_at();
 	test_double_lock_rejected();
 	test_unlock_with_focused_view_and_keyboard();
+	test_unlock_with_internal_view();
 	test_unlock_no_focused_view();
 	test_unlock_focused_view_no_keyboard();
 	test_lock_destroy_while_locked();
