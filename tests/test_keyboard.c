@@ -2540,6 +2540,19 @@ test_action_set_env_normal_space(void)
 	assert(val != NULL);
 	assert(strcmp(val, "world") == 0);
 
+	/* The value may have '=' or spaces of its own */
+	wm_execute_action(&test_server, WM_ACTION_SET_ENV,
+		" TEST_KEYBOARD_VAR2 \t-a=b c");
+	assert(strcmp(getenv("TEST_KEYBOARD_VAR2"), "-a=b c") == 0);
+	wm_execute_action(&test_server, WM_ACTION_SET_ENV,
+		"TEST_KEYBOARD_VAR2=x y=z");
+	assert(strcmp(getenv("TEST_KEYBOARD_VAR2"), "x y=z") == 0);
+	wm_execute_action(&test_server, WM_ACTION_SET_ENV, "=x");
+	unsetenv("LD_PRELOAD");
+	wm_execute_action(&test_server, WM_ACTION_SET_ENV,
+		"LD_PRELOAD a=b");
+	assert(getenv("LD_PRELOAD") == NULL);
+
 	unsetenv("TEST_KEYBOARD_VAR2");
 	printf("  PASS: test_action_set_env_normal_space\n");
 }

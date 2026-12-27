@@ -60,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MoveTabRight` on the last tab makes it the first, and `MoveTabLeft` on
   the first one the last; with two tabs they did nothing, with more the tab
   landed one place off.
+- `SetEnv VAR value` works when the value has a `=` in it (`SetEnv
+  GTK_OPTS a=b` set a variable called `GTK_OPTS a`).
 
 ## [2.0.1] - 2026-12-26
 

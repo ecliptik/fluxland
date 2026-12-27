@@ -830,39 +830,27 @@ handle_set_alpha(struct wm_view *view, const char *argument)
 static bool
 handle_set_env(const char *argument)
 {
-	if (argument) {
-		char *buf = strdup(argument);
-		if (buf) {
-			char *eq = strchr(buf, '=');
-			if (eq) {
-				*eq = '\0';
-				if (wm_is_blocked_env_var(buf)) {
-					wlr_log(WLR_ERROR,
-						"SetEnv: blocked security-sensitive "
-						"variable: %s", buf);
-				} else {
-					setenv(buf, eq + 1, 1);
-				}
-			} else {
-				/* "VAR value" format */
-				char *sp = strchr(buf, ' ');
-				if (sp) {
-					*sp = '\0';
-					sp++;
-					while (*sp == ' ' || *sp == '\t')
-						sp++;
-					if (wm_is_blocked_env_var(buf)) {
-						wlr_log(WLR_ERROR,
-							"SetEnv: blocked security-sensitive "
-							"variable: %s", buf);
-					} else {
-						setenv(buf, sp, 1);
-					}
-				}
-			}
-			free(buf);
-		}
+	if (!argument)
+		return true;
+	argument += strspn(argument, " \t");
+	char *name = strdup(argument);
+	if (!name)
+		return true;
+	/* "VAR=value" or "VAR value", whichever comes first: the value may
+	 * have the other in it */
+	size_t len = strcspn(name, "= \t");
+	if (len > 0 && name[len]) {
+		const char *value = name + len + 1;
+		if (name[len] != '=')
+			value += strspn(value, " \t");
+		name[len] = '\0';
+		if (wm_is_blocked_env_var(name))
+			wlr_log(WLR_ERROR, "SetEnv: blocked security-sensitive "
+				"variable: %s", name);
+		else
+			setenv(name, value, 1);
 	}
+	free(name);
 	return true;
 }
 
