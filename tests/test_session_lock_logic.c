@@ -468,6 +468,21 @@ wlr_seat_pointer_clear_focus(struct wlr_seat *seat)
 }
 
 /* --- Include the source under test --- */
+/* What else has to know about the lock */
+#define WM_TEXT_INPUT_H
+#define WM_PROTOCOLS_H
+#define WM_LAYER_SHELL_H
+static struct wlr_surface *text_input_surface;
+static int layer_focus_count;
+static void wm_text_input_focus_change(struct wm_server *s,
+	struct wlr_surface *surface) { (void)s; text_input_surface = surface; }
+static void wm_protocols_update_pointer_constraint(struct wm_server *s,
+	struct wlr_surface *surface) { (void)s; (void)surface; }
+static void wm_protocols_update_kb_shortcuts_inhibitor(struct wm_server *s,
+	struct wlr_surface *surface) { (void)s; (void)surface; }
+static bool wm_layer_shell_focus_if_requested(struct wm_server *s)
+	{ (void)s; layer_focus_count++; return false; }
+
 /* view.c backend accessors (xdg-only stand-ins) */
 #define VIEW_STUB_SURFACE
 #include "view_backend_stubs.c"
@@ -880,10 +895,14 @@ test_unlock_with_focused_view_and_keyboard(void)
 	emit_signal(&g_manager.events.new_lock, &lock);
 
 	reset_counters();
+	assert(text_input_surface == NULL);
+	layer_focus_count = 0;
 	emit_signal(&lock.events.unlock, NULL);
 
 	assert(server.session_lock.locked == false);
 	assert(server.session_lock.active_lock == NULL);
+	assert(text_input_surface == &view_surface);
+	assert(layer_focus_count == 1); /* after the lock is off */
 	assert(kb_notify_enter_count == 1); /* focus restored to view */
 	assert(ptr_clear_focus_count == 1);
 

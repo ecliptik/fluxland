@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Programs in the directories it copies stay executable
 - Unlocking the screen with one of fluxland's own dialogs open (Set Workspace
   Name, Run Command) crashed; so could closing an X11 menu
+- With the screen locked, a window that opened (or the next one, when the
+  focused window closed) got the keyboard, and with it what was typed into the
+  lock screen. Now it gets it when the screen is unlocked
 
 ## [2.0.1] - 2026-12-26
 

@@ -564,7 +564,7 @@ handle_show_desktop(struct wm_server *server)
 					&v->scene_tree->node, false);
 			}
 		}
-		if (server->seat) {
+		if (server->seat && !wm_session_is_locked(server)) {
 			wlr_seat_keyboard_notify_clear_focus(server->seat);
 		}
 		server->focused_view = NULL;

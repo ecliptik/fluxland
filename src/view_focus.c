@@ -98,8 +98,11 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 	/* Deactivate the previously focused toplevel */
 	if (prev_surface || server->focused_view) {
 		struct wm_view *prev_view = prev_surface ?
-			wm_view_from_surface(server, prev_surface) :
-			server->focused_view;
+			wm_view_from_surface(server, prev_surface) : NULL;
+		/* The keyboard is on no window (a lock surface, a layer
+		 * surface): the active one is still the last focused */
+		if (!prev_view)
+			prev_view = server->focused_view;
 		if (prev_view && prev_view != view)
 			wm_view_set_activated(prev_view, false);
 		/* Update decoration on previously focused view */
@@ -190,10 +193,13 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 	/* Apply focus opacity to newly focused view */
 	wm_view_set_opacity(view, view->focus_alpha);
 
-	/* Send keyboard focus -- unless a layer surface (a lock dialog,
-	 * a launcher) holds it exclusively */
+	/* Send keyboard focus -- unless the session is locked (the lock
+	 * surface has it, and what is typed is a password; the window gets
+	 * it when unlocked), or a layer surface (a launcher) holds it
+	 * exclusively */
+	bool locked = wm_session_is_locked(server);
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
-	if (!wm_layer_shell_exclusive_surface(server)) {
+	if (!locked && !wm_layer_shell_exclusive_surface(server)) {
 		/* With no keyboard yet too: the focus is the window's, and
 		 * a keyboard plugged in later types into it (wlroots sends
 		 * it the enter); the input method relay looks it up */
@@ -209,17 +215,20 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 				0, NULL);
 	}
 
-	/* Notify text input relay of focus change for IME */
-	wm_text_input_focus_change(server,
-		wm_view_surface(view));
+	if (!locked) {
+		/* Notify text input relay of focus change for IME */
+		wm_text_input_focus_change(server,
+			wm_view_surface(view));
 
-	/* Update pointer constraint for the newly focused surface */
-	wm_protocols_update_pointer_constraint(server,
-		wm_view_surface(view));
+		/* Update pointer constraint for the newly focused surface */
+		wm_protocols_update_pointer_constraint(server,
+			wm_view_surface(view));
 
-	/* Update keyboard shortcuts inhibitor for the newly focused surface */
-	wm_protocols_update_kb_shortcuts_inhibitor(server,
-		wm_view_surface(view));
+		/* Update keyboard shortcuts inhibitor for the newly focused
+		 * surface */
+		wm_protocols_update_kb_shortcuts_inhibitor(server,
+			wm_view_surface(view));
+	}
 
 	/* Update toolbar icon bar to reflect focus change */
 	wm_toolbar_update_iconbar(server->toolbar);
@@ -269,7 +278,9 @@ wm_unfocus_current(struct wm_server *server)
 	/* Deactivate keyboard shortcuts inhibitor when unfocusing */
 	wm_protocols_update_kb_shortcuts_inhibitor(server, NULL);
 	server->focused_view = NULL;
-	wlr_seat_keyboard_notify_clear_focus(server->seat);
+	/* The lock surface keeps the keyboard */
+	if (!wm_session_is_locked(server))
+		wlr_seat_keyboard_notify_clear_focus(server->seat);
 	if (was_focused && was_focused->mapped)
 		wm_cursor_run_event(server, WM_MOUSE_CTX_WINDOW,
 			WM_MOUSE_FOCUS_OUT, was_focused);

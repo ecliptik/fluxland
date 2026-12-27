@@ -17,6 +17,7 @@
 #include "focus_nav.h"
 #include "ipc.h"
 #include "server.h"
+#include "session_lock.h"
 #include "slit.h"
 #include "toolbar.h"
 #include "util.h"
@@ -351,7 +352,8 @@ wm_focus_nav_slit_prev(struct wm_server *server)
 void
 wm_focus_nav_slit_activate(struct wm_server *server)
 {
-	if (server->focus_nav.zone != WM_FOCUS_ZONE_SLIT || !server->slit)
+	if (server->focus_nav.zone != WM_FOCUS_ZONE_SLIT || !server->slit ||
+	    wm_session_is_locked(server))
 		return;
 
 	/* Find the slit client at the current index */

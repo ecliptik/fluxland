@@ -66,6 +66,7 @@ void wm_ipc_broadcast_event(struct wm_ipc_server *ipc,
 	{ (void)ipc; (void)event; stub_broadcast_count++;
 	  if (json) snprintf(last_broadcast_event,
 		sizeof(last_broadcast_event), "%s", json); }
+bool wm_session_is_locked(struct wm_server *s) { (void)s; return false; }
 void wm_workspace_switch_next(struct wm_server *s)
 	{ (void)s; stub_switch_next_count++; }
 void wm_workspace_switch_prev(struct wm_server *s)

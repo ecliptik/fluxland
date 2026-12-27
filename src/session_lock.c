@@ -27,9 +27,12 @@
 #include <wlr/util/log.h>
 
 #include "eis.h"
+#include "layer_shell.h"
 #include "session_lock.h"
 #include "output.h"
+#include "protocols.h"
 #include "server.h"
+#include "text_input.h"
 #include "view.h"
 
 static const float blank_color[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -251,22 +254,26 @@ handle_lock_unlock(struct wl_listener *listener, void *data)
 	wl_list_init(&lock->lock_unlock.link);
 	wl_list_init(&lock->lock_destroy.link);
 
-	/* Restore keyboard focus to the previously focused view; an internal
-	 * window (a dialog) has no surface and types by itself */
-	struct wlr_surface *surface = lock->server->focused_view ?
-		wm_view_surface(lock->server->focused_view) : NULL;
+	/* Restore keyboard focus to the focused view, which may be another
+	 * than when it was locked -- or to a layer surface that wants it */
+	struct wm_server *server = lock->server;
+	struct wlr_surface *surface = server->focused_view ?
+		wm_view_surface(server->focused_view) : NULL;
+	/* (an internal window, a dialog, has no surface and types by itself) */
 	if (surface) {
-		struct wlr_keyboard *kb =
-			wlr_seat_get_keyboard(lock->server->seat);
+		struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
 		if (kb) {
-			wlr_seat_keyboard_notify_enter(
-				lock->server->seat, surface,
+			wlr_seat_keyboard_notify_enter(server->seat, surface,
 				kb->keycodes, kb->num_keycodes,
 				&kb->modifiers);
 		}
 	} else {
-		wlr_seat_keyboard_clear_focus(lock->server->seat);
+		wlr_seat_keyboard_clear_focus(server->seat);
 	}
+	wm_text_input_focus_change(server, surface);
+	wm_protocols_update_pointer_constraint(server, surface);
+	wm_protocols_update_kb_shortcuts_inhibitor(server, surface);
+	wm_layer_shell_focus_if_requested(server);
 
 	/* Clear pointer focus so it gets re-evaluated on next motion */
 	wlr_seat_pointer_clear_focus(lock->server->seat);
@@ -355,6 +362,9 @@ handle_new_lock(struct wl_listener *listener, void *data)
 	/* Clear keyboard focus from normal views */
 	wlr_seat_keyboard_clear_focus(lock->server->seat);
 	wlr_seat_pointer_clear_focus(lock->server->seat);
+	wm_text_input_focus_change(lock->server, NULL);
+	wm_protocols_update_pointer_constraint(lock->server, NULL);
+	wm_protocols_update_kb_shortcuts_inhibitor(lock->server, NULL);
 
 	/* Sent now if nothing needs re-rendering (or no outputs) */
 	maybe_send_locked(lock);

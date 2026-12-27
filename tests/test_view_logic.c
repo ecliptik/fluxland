@@ -1151,19 +1151,24 @@ wlr_seat_get_keyboard(struct wlr_seat *seat)
 	return g_seat_has_keyboard ? &g_stub_keyboard : NULL;
 }
 
+static int g_kb_focus_changes;
+
 static void
 wlr_seat_keyboard_notify_enter(struct wlr_seat *seat,
 	struct wlr_surface *surface, uint32_t *keycodes,
 	size_t num_keycodes, struct wlr_keyboard_modifiers *modifiers)
 {
-	(void)seat; (void)surface; (void)keycodes;
+	(void)seat; (void)keycodes;
 	(void)num_keycodes; (void)modifiers;
+	assert(surface);	/* as wlroots does */
+	g_kb_focus_changes++;
 }
 
 static void
 wlr_seat_keyboard_notify_clear_focus(struct wlr_seat *seat)
 {
 	(void)seat;
+	g_kb_focus_changes++;
 }
 
 static struct wlr_surface *
@@ -1284,6 +1289,10 @@ static void wm_tab_group_activate(struct wm_tab_group *g,
 	g_tab_activate_group = g;
 	g_tab_activate_view = v;
 }
+
+static bool g_session_locked;
+static bool wm_session_is_locked(struct wm_server *s)
+	{ (void)s; return g_session_locked; }
 
 static void wm_text_input_focus_change(struct wm_server *s,
 	struct wlr_surface *surf) { (void)s; (void)surf; }
@@ -5222,6 +5231,36 @@ test_focus_view_with_keyboard(void)
 
 /* ===== unfocus_current with previous surface ===== */
 
+/* Locked: the window becomes the focused one, but the keyboard stays on the
+ * lock surface, whether a window is focused or the last one goes */
+static void
+test_focus_view_locked_keeps_keyboard(void)
+{
+	init_test_server();
+	setup_mock_view(0, &test_workspace);
+	struct wlr_surface lock_surface = {0};
+	test_seat.keyboard_state.focused_surface = &lock_surface;
+	g_seat_has_keyboard = true;
+	g_session_locked = true;
+	g_kb_focus_changes = 0;
+
+	wm_focus_view(&test_views[0], NULL);
+	assert(test_server.focused_view == &test_views[0]);
+	assert(g_kb_focus_changes == 0);
+	wm_unfocus_current(&test_server);
+	assert(test_server.focused_view == NULL);
+	assert(g_kb_focus_changes == 0);
+
+	g_session_locked = false;
+	wm_focus_view(&test_views[0], NULL);
+	assert(g_kb_focus_changes == 1);
+
+	g_seat_has_keyboard = false;
+	test_seat.keyboard_state.focused_surface = NULL;
+	wl_list_remove(&test_views[0].link);
+	printf("  PASS: focus_view_locked_keeps_keyboard\n");
+}
+
 static void
 test_unfocus_current_with_prev(void)
 {
@@ -6127,6 +6166,7 @@ main(void)
 	test_focus_view_with_keyboard();
 
 	/* unfocus_current with previous surface */
+	test_focus_view_locked_keeps_keyboard();
 	test_unfocus_current_with_prev();
 
 	/* deiconify_all_workspace */
