@@ -476,7 +476,7 @@ struct wm_focus_nav {
 	int slit_index;
 };
 
-struct wm_systray { bool vertical; };
+struct wm_systray { bool vertical; struct wlr_scene_tree *scene_tree; };
 
 struct wm_server {
 	struct wl_list outputs;
@@ -859,7 +859,9 @@ deiconify_view(struct wm_view *view)
 
 #include "client_pattern.h"
 void wlr_scene_node_reparent(struct wlr_scene_node *node,
-	struct wlr_scene_tree *parent) { (void)node; (void)parent; }
+	struct wlr_scene_tree *parent) { node->parent = parent; }
+void wlr_scene_node_place_above(struct wlr_scene_node *node,
+	struct wlr_scene_node *sibling) { (void)node; (void)sibling; }
 
 bool
 wm_window_list_parse(const char *args, struct wm_window_list_spec *spec)

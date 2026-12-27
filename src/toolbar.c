@@ -69,6 +69,33 @@ toolbar_output(struct wm_server *server)
 		server->config ? server->config->toolbar_on_head : 0);
 }
 
+/*
+ * The tray's icons are in a tree of their own beside the toolbar's (they
+ * stay upright on a turned one): kept over it, and shown when it is
+ */
+static void
+sync_systray(struct wm_toolbar *toolbar)
+{
+#ifdef WM_HAS_SYSTRAY
+	struct wm_systray *systray = toolbar->server->systray;
+	if (!systray || !systray->scene_tree || !toolbar->scene_tree)
+		return;
+	struct wlr_scene_node *node = &systray->scene_tree->node;
+	if (node->parent != toolbar->scene_tree->node.parent)
+		wlr_scene_node_reparent(node, toolbar->scene_tree->node.parent);
+	wlr_scene_node_place_above(node, &toolbar->scene_tree->node);
+	wlr_scene_node_set_enabled(node, toolbar->scene_tree->node.enabled);
+#endif
+}
+
+/* Show or hide the toolbar, the tray with it */
+static void
+set_scene_visible(struct wm_toolbar *toolbar, bool visible)
+{
+	wlr_scene_node_set_enabled(&toolbar->scene_tree->node, visible);
+	sync_systray(toolbar);
+}
+
 /* The scene layer for toolbar.layer (config.c's parse_dock_layer) */
 static void
 apply_toolbar_layer(struct wm_toolbar *toolbar)
@@ -83,6 +110,7 @@ apply_toolbar_layer(struct wm_toolbar *toolbar)
 	if (toolbar->scene_tree && parent &&
 	    toolbar->scene_tree->node.parent != parent)
 		wlr_scene_node_reparent(&toolbar->scene_tree->node, parent);
+	sync_systray(toolbar);
 }
 
 /* --- Turned toolbars --- */
@@ -1279,7 +1307,7 @@ hide_timer_cb(void *data)
 
 	/* Hide toolbar */
 	toolbar->shown = false;
-	wlr_scene_node_set_enabled(&toolbar->scene_tree->node, false);
+	set_scene_visible(toolbar, false);
 
 	return 0;
 }
@@ -1683,8 +1711,7 @@ wm_toolbar_relayout(struct wm_toolbar *toolbar)
 	/* Update scene visibility */
 	bool scene_visible = toolbar->visible &&
 		(!toolbar->auto_hide || toolbar->shown);
-	wlr_scene_node_set_enabled(&toolbar->scene_tree->node,
-		scene_visible);
+	set_scene_visible(toolbar, scene_visible);
 
 	struct wlr_box ob;
 	wm_output_layout_box(output, &ob);
@@ -2160,7 +2187,7 @@ wm_toolbar_notify_pointer_motion(struct wm_toolbar *toolbar,
 	if (!toolbar->shown && in_trigger_zone) {
 		/* Show toolbar */
 		toolbar->shown = true;
-		wlr_scene_node_set_enabled(&toolbar->scene_tree->node, true);
+		set_scene_visible(toolbar, true);
 
 		toolbar_render(toolbar);
 
@@ -2234,8 +2261,6 @@ wm_toolbar_toggle_visible(struct wm_toolbar *toolbar)
 		toolbar->server->config->toolbar_visible = toolbar->visible;
 	}
 
-	wlr_scene_node_set_enabled(&toolbar->scene_tree->node,
-		toolbar->visible);
 	wm_toolbar_relayout(toolbar);
 
 	/* Restart clock timer when becoming visible (it stops when hidden) */
