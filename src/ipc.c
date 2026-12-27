@@ -341,6 +341,8 @@ socket_in_use(const char *path)
 	return rc == 0 || err == EAGAIN || err == EINPROGRESS;
 }
 
+static int flush_pending_events(void *data);
+
 int
 wm_ipc_init(struct wm_ipc_server *ipc, struct wm_server *server)
 {
@@ -486,6 +488,8 @@ wm_ipc_init(struct wm_ipc_server *ipc, struct wm_server *server)
 		wl_display_get_event_loop(server->wl_display);
 	ipc->event_source = wl_event_loop_add_fd(loop, ipc->socket_fd,
 		WL_EVENT_READABLE, handle_new_connection, ipc);
+	ipc->pending_timer = wl_event_loop_add_timer(loop,
+		flush_pending_events, ipc);
 
 	/* Set environment variable for child processes */
 	setenv("FLUXLAND_SOCK", ipc->socket_path, 1);
@@ -510,6 +514,17 @@ wm_ipc_destroy(struct wm_ipc_server *ipc)
 	struct wm_ipc_client *client, *tmp;
 	wl_list_for_each_safe(client, tmp, &ipc->clients, link) {
 		ipc_client_destroy(client);
+	}
+
+	while (ipc->pending) {
+		struct ipc_pending_event *p = ipc->pending;
+		ipc->pending = p->next;
+		free(p->json);
+		free(p);
+	}
+	if (ipc->pending_timer) {
+		wl_event_source_remove(ipc->pending_timer);
+		ipc->pending_timer = NULL;
 	}
 
 	if (ipc->event_source) {
@@ -558,13 +573,10 @@ should_throttle_event(struct wm_ipc_server *ipc, enum wm_ipc_event event)
 	return false;
 }
 
-void
-wm_ipc_broadcast_event(struct wm_ipc_server *ipc,
-	enum wm_ipc_event event, const char *json_event)
+static void
+send_event(struct wm_ipc_server *ipc, enum wm_ipc_event event,
+	const char *json_event)
 {
-	if (should_throttle_event(ipc, event))
-		return;
-
 	struct wm_ipc_client *client, *tmp;
 	wl_list_for_each_safe(client, tmp, &ipc->clients, link) {
 		if (client->subscribed_events & event) {
@@ -574,4 +586,83 @@ wm_ipc_broadcast_event(struct wm_ipc_server *ipc,
 				ipc_send(client, "\n", 1);
 		}
 	}
+}
+
+/* Send the events held back, the last word on each thing they are about */
+static int
+flush_pending_events(void *data)
+{
+	struct wm_ipc_server *ipc = data;
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+
+	while (ipc->pending) {
+		struct ipc_pending_event *p = ipc->pending;
+		ipc->pending = p->next;
+		ipc->event_throttle[__builtin_ctz((unsigned)p->event)]
+			.last_sent = now;
+		send_event(ipc, p->event, p->json);
+		free(p->json);
+		free(p);
+	}
+	return 0;
+}
+
+static void
+hold_event(struct wm_ipc_server *ipc, enum wm_ipc_event event,
+	const char *json)
+{
+	/* A title is about its window: compare up to the title itself */
+	const char *title = event == WM_IPC_EVENT_WINDOW_TITLE ?
+		strstr(json, "\"title\":") : NULL;
+	size_t key_len = title ? (size_t)(title - json) : 0;
+
+	bool first = !ipc->pending;
+	struct ipc_pending_event *held = NULL;
+	struct ipc_pending_event **link = &ipc->pending;
+	while (*link) {
+		struct ipc_pending_event *p = *link;
+		if (p->event == event && p->key_len == key_len &&
+		    strncmp(p->json, json, key_len) == 0) {
+			*link = p->next;
+			held = p;
+		} else {
+			link = &p->next;
+		}
+	}
+
+	char *copy = strdup(json);
+	if (!held)
+		held = calloc(1, sizeof(*held));
+	else
+		free(held->json);
+	if (!held || !copy) {
+		free(held);
+		free(copy);
+		return;
+	}
+	held->next = NULL;
+	held->event = event;
+	held->key_len = key_len;
+	held->json = copy;
+	*link = held;
+	if (first && ipc->pending_timer)
+		wl_event_source_timer_update(ipc->pending_timer,
+			IPC_EVENT_THROTTLE_MS);
+}
+
+void
+wm_ipc_broadcast_event(struct wm_ipc_server *ipc,
+	enum wm_ipc_event event, const char *json_event)
+{
+	if (wl_list_empty(&ipc->clients))
+		return;
+	/* Once some are held back, the next ones wait too, to stay in order */
+	if ((event & IPC_THROTTLED_EVENTS) &&
+	    (ipc->pending || should_throttle_event(ipc, event))) {
+		hold_event(ipc, event, json_event);
+		return;
+	}
+	flush_pending_events(ipc);
+	send_event(ipc, event, json_event);
 }

@@ -144,6 +144,24 @@ wl_event_source_remove(struct wl_event_source *source)
 	return 0;
 }
 
+static struct wl_event_source *
+wl_event_loop_add_timer(struct wl_event_loop *loop, int (*func)(void *data),
+	void *data)
+{
+	(void)func;
+	return wl_event_loop_add_fd(loop, -1, 0, NULL, data);
+}
+
+static int g_timer_ms;
+
+static int
+wl_event_source_timer_update(struct wl_event_source *source, int ms)
+{
+	(void)source;
+	g_timer_ms = ms;
+	return 0;
+}
+
 static uint32_t g_last_fd_mask;
 
 static int
@@ -183,6 +201,13 @@ struct ipc_event_throttle {
 	struct timespec last_sent;
 };
 
+struct ipc_pending_event {
+	struct ipc_pending_event *next;
+	enum wm_ipc_event event;
+	size_t key_len;
+	char *json;
+};
+
 /* Forward declarations */
 struct wm_ipc_server;
 
@@ -212,6 +237,8 @@ struct wm_ipc_server {
 	struct wl_list clients;
 	int client_count;
 	struct ipc_event_throttle event_throttle[32];
+	struct ipc_pending_event *pending;
+	struct wl_event_source *pending_timer;
 };
 
 /* --- Minimal wm_server type --- */
@@ -1011,7 +1038,8 @@ test_throttle_independent_events(void)
 	printf("  PASS: test_throttle_independent_events\n");
 }
 
-/* Test 19: broadcast is suppressed by throttling */
+/* Test 19: events that come too fast are held back; of those, the last on
+ * each subject is sent when the time is up, or before another event */
 static void
 test_broadcast_throttled(void)
 {
@@ -1022,23 +1050,37 @@ test_broadcast_throttled(void)
 	memset(&ipc, 0, sizeof(ipc));
 	ipc.server = &test_server;
 	wl_list_init(&ipc.clients);
+	ipc.pending_timer = &g_stub_event_sources[g_stub_event_source_idx++];
+	g_timer_ms = 0;
 
 	struct wm_ipc_client *client = make_test_client(&ipc,
-		g_pipe_fds[1], WM_IPC_EVENT_WINDOW_FOCUS);
+		g_pipe_fds[1], WM_IPC_EVENT_WINDOW_FOCUS |
+		WM_IPC_EVENT_WINDOW_TITLE | WM_IPC_EVENT_WINDOW_CLOSE);
 
-	/* First broadcast goes through */
-	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS,
-		"{\"event\":\"focus1\"}");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS, "focus1");
+	assert(!ipc.pending);
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS, "focus2");
+	assert(ipc.pending && g_timer_ms == IPC_EVENT_THROTTLE_MS);
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS, "focus3");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_TITLE,
+		"{\"id\":1,\"title\":\"a\"}");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_TITLE,
+		"{\"id\":2,\"title\":\"b\"}");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_TITLE,
+		"{\"id\":1,\"title\":\"c\"}");
+	flush_pending_events(&ipc);
+	assert(!ipc.pending);
 
-	/* Immediate second broadcast should be throttled */
-	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS,
-		"{\"event\":\"focus2\"}");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS, "focus4");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_CLOSE, "close");
+	assert(!ipc.pending);
 
 	size_t len;
 	char *got = read_pipe_contents(&len);
-	/* Only the first event should have been sent */
-	assert(strstr(got, "focus1") != NULL);
-	assert(strstr(got, "focus2") == NULL);
+	assert(strcmp(got, "focus1\nfocus3\n"
+		"{\"id\":2,\"title\":\"b\"}\n"
+		"{\"id\":1,\"title\":\"c\"}\n"
+		"focus4\nclose\n") == 0);
 	free(got);
 
 	wl_list_remove(&client->link);

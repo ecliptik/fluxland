@@ -62,6 +62,15 @@ struct ipc_event_throttle {
 	struct timespec last_sent;
 };
 
+/* An event held back by the rate limit. A newer one of the same kind (for
+ * titles, of the same window) takes its place. */
+struct ipc_pending_event {
+	struct ipc_pending_event *next;
+	enum wm_ipc_event event;
+	size_t key_len;	/* how much of json tells what it is about */
+	char *json;
+};
+
 struct wm_ipc_server {
 	struct wm_server *server;
 	int socket_fd;
@@ -73,6 +82,8 @@ struct wm_ipc_server {
 	struct wl_list clients; /* wm_ipc_client.link */
 	int client_count;
 	struct ipc_event_throttle event_throttle[32]; /* one per event bit */
+	struct ipc_pending_event *pending; /* oldest first */
+	struct wl_event_source *pending_timer;
 };
 
 /* Initialize the IPC server. Creates the Unix socket and registers

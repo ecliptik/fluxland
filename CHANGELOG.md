@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An IPC client that does not read its answers or events no longer freezes
   the desktop for seconds: they wait for it, up to 1 MiB, after which it is
   disconnected.
+- Of IPC events that come in quick succession (focus, titles, workspace),
+  the last one is now always sent, slightly later. It was the one lost, so
+  a bar could go on showing the wrong window or workspace.
 
 ## [2.0.1] - 2026-12-26
 
