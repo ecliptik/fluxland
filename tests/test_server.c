@@ -652,6 +652,8 @@ void wm_server_destroy(struct wm_server *server);
 /* --- Stub tracking globals --- */
 
 static int g_config_reload_count;
+static int g_reload_mode = -1; /* the workspaceMode a reload reads */
+static int g_mode_changed_count;
 static int g_ipc_broadcast_count;
 static int g_keybind_destroy_all_count;
 static int g_keybind_destroy_list_count;
@@ -967,6 +969,8 @@ static void config_reload(struct wm_config *config)
 {
 	(void)config;
 	g_config_reload_count++;
+	if (g_reload_mode >= 0)
+		config->workspace_mode = g_reload_mode;
 }
 
 static int wm_config_setup_files(const char *datadir)
@@ -1295,10 +1299,12 @@ static void wm_workspaces_init(struct wm_server *server, int count)
 }
 
 static void
-wm_workspace_set_shown(struct wm_workspace *ws, bool shown)
+wm_workspace_mode_changed(struct wm_server *server)
 {
-	ws->tree->node.enabled = shown;
+	(void)server;
+	g_mode_changed_count++;
 }
+
 
 static void wm_workspaces_finish(struct wm_server *server)
 {
@@ -1320,6 +1326,8 @@ static void
 reset_globals(void)
 {
 	g_config_reload_count = 0;
+	g_reload_mode = -1;
+	g_mode_changed_count = 0;
 	g_input_apply_config_count = 0;
 	g_ipc_broadcast_count = 0;
 	g_keybind_destroy_all_count = 0;
@@ -1576,8 +1584,8 @@ test_reconfigure_clears_chain_timeout(void)
 }
 
 /*
- * Test 8: wm_server_reconfigure with workspace_mode = PER_OUTPUT.
- * All workspace trees should be enabled.
+ * Test 8: a reload that reads another workspaceMode has the workspaces
+ * follow it, once.
  */
 static void
 test_reconfigure_per_output_mode(void)
@@ -1585,24 +1593,21 @@ test_reconfigure_per_output_mode(void)
 	reset_globals();
 	struct wm_server *server = make_test_server();
 	server->config = config_create();
-	server->config->workspace_mode = WM_WORKSPACE_PER_OUTPUT;
+	server->config->workspace_mode = WM_WORKSPACE_GLOBAL;
 	wm_workspaces_init(server, 3);
 
+	g_reload_mode = WM_WORKSPACE_PER_OUTPUT;
 	wm_server_reconfigure(server);
-
-	/* All workspace trees should be enabled */
-	struct wm_workspace *ws;
-	wl_list_for_each(ws, &server->workspaces, link) {
-		assert(ws->tree->node.enabled == 1);
-	}
+	assert(g_mode_changed_count == 1);
+	wm_server_reconfigure(server);
+	assert(g_mode_changed_count == 1);
 
 	destroy_test_server(server);
 	printf("  PASS: test_reconfigure_per_output_mode\n");
 }
 
 /*
- * Test 9: wm_server_reconfigure with workspace_mode = GLOBAL.
- * Only current workspace tree should be enabled.
+ * Test 9: the same mode leaves them alone.
  */
 static void
 test_reconfigure_global_mode(void)
@@ -1613,16 +1618,9 @@ test_reconfigure_global_mode(void)
 	server->config->workspace_mode = WM_WORKSPACE_GLOBAL;
 	wm_workspaces_init(server, 3);
 
+	g_reload_mode = WM_WORKSPACE_GLOBAL;
 	wm_server_reconfigure(server);
-
-	/* Only current workspace should be enabled */
-	struct wm_workspace *ws;
-	wl_list_for_each(ws, &server->workspaces, link) {
-		if (ws == server->current_workspace)
-			assert(ws->tree->node.enabled == 1);
-		else
-			assert(ws->tree->node.enabled == 0);
-	}
+	assert(g_mode_changed_count == 0);
 
 	destroy_test_server(server);
 	printf("  PASS: test_reconfigure_global_mode\n");

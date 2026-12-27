@@ -235,8 +235,11 @@ void
 wm_server_reconfigure(struct wm_server *server)
 {
 	/* 1. Always reload init file (cheap, contains misc settings) */
+	bool mode_changed = false;
 	if (server->config) {
+		enum wm_workspace_mode mode = server->config->workspace_mode;
 		config_reload(server->config);
+		mode_changed = server->config->workspace_mode != mode;
 		server->focus_policy = server->config->focus_policy;
 		server->show_position = server->config->show_window_position;
 		wm_input_apply_config(server);
@@ -321,24 +324,9 @@ wm_server_reconfigure(struct wm_server *server)
 		}
 	}
 
-	/* 5b. Handle workspace mode change (always — from init file) */
-	if (server->config) {
-		bool per_output =
-			server->config->workspace_mode == WM_WORKSPACE_PER_OUTPUT;
-		struct wm_workspace *ws;
-		if (per_output) {
-			/* Enable all workspace trees */
-			wl_list_for_each(ws, &server->workspaces, link) {
-				wm_workspace_set_shown(ws, true);
-			}
-		} else {
-			/* Disable all except current */
-			wl_list_for_each(ws, &server->workspaces, link) {
-				wm_workspace_set_shown(ws,
-					ws == server->current_workspace);
-			}
-		}
-	}
+	/* 5b. One set of workspaces for all outputs, or one for each */
+	if (mode_changed)
+		wm_workspace_mode_changed(server);
 
 	/* 6. Reload menus (if menu file changed) */
 	if (menu_changed) {

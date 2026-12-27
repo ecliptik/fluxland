@@ -778,6 +778,43 @@ wm_view_set_sticky(struct wm_view *view, bool sticky)
 		update_views_per_output(view->server);
 }
 
+void
+wm_workspace_mode_changed(struct wm_server *server)
+{
+	bool per_output = is_per_output_mode(server);
+	ws_transition_cancel(server);
+
+	/* The trees tell the workspaces apart in one mode, the windows'
+	 * own nodes in the other */
+	struct wm_workspace *ws;
+	wl_list_for_each(ws, &server->workspaces, link)
+		wm_workspace_set_shown(ws,
+			per_output || ws == server->current_workspace);
+	struct wm_output *output;
+	wl_list_for_each(output, &server->outputs, link)
+		output->active_workspace = server->current_workspace;
+	if (per_output) {
+		update_views_per_output(server);
+	} else {
+		struct wm_view *view;
+		wl_list_for_each(view, &server->views, link) {
+			if (!view->mapped || view->docked)
+				continue;
+			wlr_scene_node_set_enabled(&view->scene_tree->node,
+				!view->minimized && (!view->tab_group ||
+				view->tab_group->active_view == view));
+		}
+	}
+
+	struct wm_view *focused = server->focused_view;
+	if (focused && focused->workspace != server->current_workspace &&
+	    !focused->sticky)
+		wm_focus_fallback(server, NULL);
+	wm_toolbar_update_workspace(server->toolbar);
+	wm_toolbar_update_iconbar(server->toolbar);
+	wm_ext_workspace_schedule(server);
+}
+
 struct wm_workspace *
 wm_workspace_get_active(struct wm_server *server)
 {

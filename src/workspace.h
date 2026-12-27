@@ -52,6 +52,12 @@ void wm_workspaces_init(struct wm_server *server, int count);
 /* Show or hide all of a workspace's trees */
 void wm_workspace_set_shown(struct wm_workspace *ws, bool shown);
 
+/*
+ * session.screen0.workspaceMode has another value: each output starts on
+ * the current workspace, or all go to it.
+ */
+void wm_workspace_mode_changed(struct wm_server *server);
+
 /* Clean up all workspaces */
 void wm_workspaces_finish(struct wm_server *server);
 
