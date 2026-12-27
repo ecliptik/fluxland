@@ -480,9 +480,9 @@ wm_view_lhalf(struct wm_view *view)
 	area.width /= 2;
 	wm_view_set_frame_box(view, &area);
 
+	/* (The client is told it isn't maximized any more) */
+	wm_view_clear_maximized(view);
 	view->lhalf = true;
-	view->rhalf = false;
-	view->maximized = false;
 }
 
 void
@@ -520,9 +520,8 @@ wm_view_rhalf(struct wm_view *view)
 	area.width -= half_w;
 	wm_view_set_frame_box(view, &area);
 
+	wm_view_clear_maximized(view);
 	view->rhalf = true;
-	view->lhalf = false;
-	view->maximized = false;
 }
 
 /* --- Relative resize --- */

@@ -1359,6 +1359,7 @@ void wm_unfocus_current(struct wm_server *server);
 void wm_view_raise(struct wm_view *view);
 void wm_view_set_opacity(struct wm_view *view, int alpha);
 void wm_view_toggle_maximize(struct wm_view *view);
+void wm_view_clear_maximized(struct wm_view *view);
 void wm_view_toggle_fullscreen(struct wm_view *view);
 void deiconify_view(struct wm_view *view);
 struct wlr_scene_tree *get_layer_tree(struct wm_server *server,
