@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   looking for panels that want the keyboard
 - A launcher or panel that asks for the keyboard no longer takes it from the
   lock screen, nor gives it to a window when it closes
+- Nor does an X11 menu that asks for the keyboard
 
 ## [2.0.1] - 2026-12-26
 

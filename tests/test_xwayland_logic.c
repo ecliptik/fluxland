@@ -651,6 +651,12 @@ wlr_seat_keyboard_notify_clear_focus(struct wlr_seat *seat)
 	g_kb_clear_count++;
 }
 
+#define WM_SESSION_LOCK_H
+struct wm_server;
+static bool g_session_locked;
+static bool wm_session_is_locked(struct wm_server *s)
+	{ (void)s; return g_session_locked; }
+
 /* --- fluxland types (must match view.h / server.h / xwayland.h) --- */
 
 enum wm_cursor_mode {
@@ -1937,6 +1943,27 @@ test_sync_positions(void)
 
 /* --- Override-redirect windows --- */
 
+/* A menu that wants the keyboard doesn't get it from the lock screen */
+static void
+test_unmanaged_locked(void)
+{
+	reset();
+	struct wlr_surface lock_surface;
+	seat.keyboard_state.focused_surface = &lock_surface;
+	g_session_locked = true;
+	g_kb_enter_surface = NULL;
+	struct fake_x11 menu;
+	fake_init(&menu, true);
+	menu.xs.or_wants_focus = true;
+	fake_create(&menu);
+	fake_map(&menu);
+	assert(g_kb_enter_surface == NULL);
+	assert(seat.keyboard_state.focused_surface == &lock_surface);
+	g_session_locked = false;
+	fake_destroy(&menu);
+	printf("  PASS: unmanaged_locked\n");
+}
+
 static void
 test_unmanaged(void)
 {
@@ -2202,6 +2229,7 @@ main(void)
 	test_backend_ops();
 	test_sync_positions();
 	test_unmanaged();
+	test_unmanaged_locked();
 	test_raise_stacks_override_redirect_windows();
 	test_override_redirect_changes();
 

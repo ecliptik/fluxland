@@ -43,6 +43,7 @@
 #include "protocols.h"
 #include "pseudo_transparency.h"
 #include "server.h"
+#include "session_lock.h"
 #include "slit.h"
 #include "tabgroup.h"
 #include "toolbar.h"
@@ -1205,8 +1206,10 @@ handle_unmanaged_map(struct wl_listener *listener, void *data)
 		return;
 	unmanaged_set_position(u);
 
-	/* Menus of the focused app may take the keyboard (ICCCM) */
-	if (wlr_xwayland_surface_override_redirect_wants_focus(xs)) {
+	/* Menus of the focused app may take the keyboard (ICCCM), but not
+	 * from the lock screen */
+	if (!wm_session_is_locked(server) &&
+	    wlr_xwayland_surface_override_redirect_wants_focus(xs)) {
 		struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
 		wlr_seat_keyboard_notify_enter(server->seat, xs->surface,
 			kb ? kb->keycodes : NULL, kb ? kb->num_keycodes : 0,
@@ -1224,7 +1227,8 @@ handle_unmanaged_unmap(struct wl_listener *listener, void *data)
 	wm_xshape_hide(u->shape);
 
 	/* Give the keyboard back to the focused window */
-	if (server->seat->keyboard_state.focused_surface ==
+	if (!wm_session_is_locked(server) &&
+	    server->seat->keyboard_state.focused_surface ==
 	    u->xsurface->surface) {
 		/* (an internal window, a dialog, has no surface) */
 		struct wlr_surface *surface = server->focused_view ?
