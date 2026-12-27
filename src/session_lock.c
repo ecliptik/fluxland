@@ -109,6 +109,18 @@ configure_lock_surface(struct wm_lock_surface *ls)
 		ls->lock_surface, (uint32_t)width, (uint32_t)height);
 }
 
+/* Position the lock surface at the output's layout position */
+static void
+place_lock_surface(struct wm_session_lock *lock, struct wm_lock_surface *ls)
+{
+	struct wlr_output *output = ls->lock_surface->output;
+	if (!output)
+		return;
+	struct wlr_box box;
+	wlr_output_layout_get_box(lock->server->output_layout, output, &box);
+	wlr_scene_node_set_position(&ls->scene_tree->node, box.x, box.y);
+}
+
 static void
 handle_lock_surface_map(struct wl_listener *listener, void *data)
 {
@@ -157,9 +169,12 @@ handle_lock_surface_output_mode(struct wl_listener *listener, void *data)
 {
 	struct wm_lock_surface *ls =
 		wl_container_of(listener, ls, output_mode);
+	struct wlr_output_event_commit *event = data;
 
-	/* Output resolution changed, reconfigure lock surface */
-	configure_lock_surface(ls);
+	/* Every frame is a commit: only when the resolution changed */
+	if (event->state->committed & (WLR_OUTPUT_STATE_MODE |
+	    WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_TRANSFORM))
+		configure_lock_surface(ls);
 }
 
 /*
@@ -192,15 +207,8 @@ handle_new_lock_surface(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	/* Position the lock surface at the output's layout position */
 	struct wlr_output *output = lock_surface->output;
-	if (output) {
-		struct wlr_box output_box;
-		wlr_output_layout_get_box(
-			lock->server->output_layout, output, &output_box);
-		wlr_scene_node_set_position(
-			&ls->scene_tree->node, output_box.x, output_box.y);
-	}
+	place_lock_surface(lock, ls);
 
 	/* Set up listeners */
 	ls->map.notify = handle_lock_surface_map;
@@ -378,6 +386,10 @@ handle_layout_change(struct wl_listener *listener, void *data)
 {
 	struct wm_session_lock *lock =
 		wl_container_of(listener, lock, layout_change);
+	/* The lock surfaces go with their outputs */
+	struct wm_lock_surface *ls;
+	wl_list_for_each(ls, &lock->lock_surfaces, link)
+		place_lock_surface(lock, ls);
 	wm_session_lock_output_changed(lock->server);
 }
 

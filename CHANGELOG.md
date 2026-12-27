@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The mouse wheel over the toolbar (or on the desktop, before the lock screen
   drew itself) switched workspaces with the screen locked
 - So did the touchpad's workspace gesture
+- The lock screen was asked to resize at every frame; now when its monitor
+  changes, and it follows a monitor that is moved
 
 ## [2.0.1] - 2026-12-26
 

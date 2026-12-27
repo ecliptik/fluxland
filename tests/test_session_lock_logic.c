@@ -159,6 +159,15 @@ struct wlr_output {
 	} events;
 };
 
+enum {
+	WLR_OUTPUT_STATE_BUFFER = 1 << 0,
+	WLR_OUTPUT_STATE_MODE = 1 << 2,
+	WLR_OUTPUT_STATE_SCALE = 1 << 4,
+	WLR_OUTPUT_STATE_TRANSFORM = 1 << 5,
+};
+struct wlr_output_state { uint32_t committed; };
+struct wlr_output_event_commit { const struct wlr_output_state *state; };
+
 struct wlr_session_lock_surface_v1 {
 	struct wlr_surface *surface;
 	struct wlr_output *output;
@@ -1518,11 +1527,24 @@ test_lock_surface_output_mode(void)
 	reset_counters();
 	eff_res_w = 2560;
 	eff_res_h = 1440;
-	emit_signal(&output.events.commit, NULL);
+	struct wlr_output_state state = { .committed = WLR_OUTPUT_STATE_MODE };
+	struct wlr_output_event_commit event = { .state = &state };
+	emit_signal(&output.events.commit, &event);
 
 	assert(configure_count == 1);
 	assert(last_configure_w == 2560);
 	assert(last_configure_h == 1440);
+
+	/* A frame changes nothing for it */
+	state.committed = WLR_OUTPUT_STATE_BUFFER;
+	emit_signal(&output.events.commit, &event);
+	assert(configure_count == 1);
+
+	/* The output is moved in the layout: so is the surface */
+	stub_output_box = (struct wlr_box){ 1920, 40, 2560, 1440 };
+	emit_signal(&g_layout.events.change, NULL);
+	assert(scene_tree.node.x == 1920 && scene_tree.node.y == 40);
+	stub_output_box = (struct wlr_box){0};
 
 	emit_signal(&lock_surface.events.destroy, NULL);
 	emit_signal(&lock.events.unlock, NULL);
