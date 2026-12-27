@@ -320,6 +320,31 @@ wm_view_toggle_maximize(struct wm_view *view)
 /* --- Toggle fullscreen --- */
 
 void
+wm_view_update_fullscreen_frame(struct wm_view *view)
+{
+	/* No frame around a fullscreen window: its surface at the corner */
+	struct wm_decoration *deco = view->decoration;
+	if (deco) {
+		int top = 0, bottom, left = 0, right;
+		if (!view->fullscreen)
+			wm_decoration_get_extents(deco, &top, &bottom, &left,
+				&right);
+		wlr_scene_node_set_enabled(&deco->tree->node,
+			!view->fullscreen);
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &view->scene_tree->children, link) {
+			if (child != &deco->tree->node) {
+				wlr_scene_node_set_position(child, left, top);
+				break;
+			}
+		}
+	}
+
+	/* To the overlay layer (above the toolbar), or back from it */
+	wm_view_rehome(view);
+}
+
+void
 wm_view_toggle_fullscreen(struct wm_view *view)
 {
 	if (!wm_view_surface(view) || !view->mapped)
@@ -332,28 +357,12 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 		wm_view_move(view, view->fullscreen_return.x,
 			view->fullscreen_return.y);
 		view->fullscreen = false;
+		wm_view_update_fullscreen_frame(view);
+		if (view->fullscreen_shaded && view->decoration)
+			wm_decoration_set_shaded(view->decoration, true,
+				view->server->style);
+		view->fullscreen_shaded = false;
 
-		/* Back from the overlay */
-		wm_view_rehome(view);
-
-		/* Show decorations and reposition XDG surface */
-		if (view->decoration) {
-			wlr_scene_node_set_enabled(
-				&view->decoration->tree->node, true);
-			int top, bottom, left, right;
-			wm_decoration_get_extents(view->decoration,
-				&top, &bottom, &left, &right);
-			struct wlr_scene_node *child;
-			wl_list_for_each(child,
-				&view->scene_tree->children, link) {
-				if (child !=
-					&view->decoration->tree->node) {
-					wlr_scene_node_set_position(
-						child, left, top);
-					break;
-				}
-			}
-		}
 		/* Maximized, or tiled: fitted to its head as it is now. (For
 		 * one maximized one way only, that would take the other way
 		 * from the client, which is still fullscreen-sized) */
@@ -361,6 +370,14 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 		    view->tile.active)
 			wm_view_refit(view);
 	} else {
+		/* Rolled up there would be nothing to see: it is again when
+		 * it comes back */
+		view->fullscreen_shaded = view->decoration &&
+			view->decoration->shaded;
+		if (view->fullscreen_shaded)
+			wm_decoration_set_shaded(view->decoration, false,
+				view->server->style);
+
 		/* Enter fullscreen */
 		wm_view_get_geometry(view, &view->fullscreen_return);
 
@@ -371,25 +388,7 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 			wm_output_layout_box(output, &output_box);
 			wm_view_set_frame_box(view, &output_box);
 		}
-
-		/* Hide decorations and move XDG surface to (0,0) */
-		if (view->decoration) {
-			wlr_scene_node_set_enabled(
-				&view->decoration->tree->node, false);
-			struct wlr_scene_node *child;
-			wl_list_for_each(child,
-				&view->scene_tree->children, link) {
-				if (child !=
-					&view->decoration->tree->node) {
-					wlr_scene_node_set_position(
-						child, 0, 0);
-					break;
-				}
-			}
-		}
-
-		/* Reparent to overlay layer (above toolbar) */
-		wm_view_rehome(view);
+		wm_view_update_fullscreen_frame(view);
 	}
 
 	wm_view_set_fullscreen_state(view, view->fullscreen);

@@ -1523,6 +1523,9 @@ wm_decoration_set_shaded(struct wm_decoration *decoration,
 	if (!decoration || decoration->shaded == shaded) {
 		return;
 	}
+	/* (There is no titlebar to roll a fullscreen window up into) */
+	if (shaded && decoration->view && decoration->view->fullscreen)
+		return;
 
 	decoration->shaded = shaded;
 

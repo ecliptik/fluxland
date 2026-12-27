@@ -60,6 +60,10 @@ void wm_view_refit_all(struct wm_server *server);
  */
 void wm_view_clear_maximized(struct wm_view *view);
 
+/* Its frame hidden or shown, and its place in the scene, as its fullscreen
+ * state has them */
+void wm_view_update_fullscreen_frame(struct wm_view *view);
+
 /*
  * A window in one of those states (or fullscreen) that was moved by hand
  * keeps it, on the head it was dropped on: it is fitted to that head again

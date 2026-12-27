@@ -349,7 +349,7 @@ struct wm_view {
 	struct wm_tab_group *tab_group;
 	struct wl_list tab_link;
 	struct wm_decoration *decoration;
-	bool sticky;
+	bool sticky, fullscreen;
 	bool no_decoration;
 	int deco_hint;
 	bool motif_buttons_set;

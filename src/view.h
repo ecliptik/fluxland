@@ -101,6 +101,7 @@ struct wm_view {
 	struct wlr_box fullscreen_return;
 	bool maximized;
 	bool fullscreen;
+	bool fullscreen_shaded;	/* shaded when it leaves fullscreen */
 	bool maximized_vert;
 	bool maximized_horiz;
 	bool lhalf;

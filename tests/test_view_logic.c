@@ -519,6 +519,7 @@ struct wm_style {
 };
 
 struct wm_decoration {
+	bool shaded;
 	struct wlr_scene_tree *tree;
 };
 
@@ -702,6 +703,7 @@ struct wm_view {
 	struct wlr_box fullscreen_return;
 	bool maximized;
 	bool fullscreen;
+	bool fullscreen_shaded;
 	bool maximized_vert;
 	bool maximized_horiz;
 	bool lhalf;
@@ -1236,6 +1238,8 @@ wm_decoration_tab_offsets(struct wm_decoration *d, int *x, int *y, int *w,
 	(void)d;
 	*x = 0; *y = -20; *w = 0; *h = 20;	/* a tab row above */
 }
+static void wm_decoration_set_shaded(struct wm_decoration *d, bool shaded,
+	struct wm_style *s) { (void)s; d->shaded = shaded; }
 static void wm_decoration_get_extents(struct wm_decoration *d,
 	int *t, int *b, int *l, int *r)
 {
