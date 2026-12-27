@@ -376,6 +376,27 @@ test_spawn_command_basic(void)
 	printf("PASS: test_spawn_command_basic\n");
 }
 
+/* We ignore SIGPIPE; what we start must not */
+static void
+test_spawn_command_resets_sigpipe(void)
+{
+	setup();
+	signal(SIGPIPE, SIG_IGN);
+	char cmd[512], marker[256];
+	snprintf(marker, sizeof(marker), "%s/pipe_marker", TEST_DIR);
+	unlink(marker);
+	snprintf(cmd, sizeof(cmd),
+		"sh -c 'kill -PIPE $$; echo alive' > %s", marker);
+	wm_spawn_command(cmd);
+	signal(SIGPIPE, SIG_DFL);
+	usleep(300000);
+
+	struct stat st;
+	assert(stat(marker, &st) == 0 && st.st_size == 0);
+	unlink(marker);
+	printf("PASS: test_spawn_command_resets_sigpipe\n");
+}
+
 /* ------------------------------------------------------------------ */
 /* main                                                               */
 /* ------------------------------------------------------------------ */
@@ -409,6 +430,7 @@ main(void)
 	/* wm_spawn_command */
 	test_spawn_command_null();
 	test_spawn_command_basic();
+	test_spawn_command_resets_sigpipe();
 
 	printf("\nAll util tests passed (%d tests)\n", 19);
 	return 0;

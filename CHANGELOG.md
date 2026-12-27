@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a bar could go on showing the wrong window or workspace.
 - `\u` escapes in IPC requests are decoded: with JSON libraries that write
   accented letters that way, `ação` became `au00e7u00e3o`.
+- Programs started by fluxland no longer inherit an ignored `SIGPIPE`,
+  with which pipelines such as `yes | head` never ended.
 
 ## [2.0.1] - 2026-12-26
 
