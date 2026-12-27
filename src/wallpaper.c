@@ -30,10 +30,9 @@
 #include "pseudo_transparency.h"
 #include "server.h"
 
-/* Per-workspace wallpaper entry */
+/* A workspace's wallpaper: a buffer for each output; NULL if none */
 struct wm_wp_entry {
-	struct wlr_scene_buffer *scene_buf;
-	struct wlr_buffer *buffer; /* NULL until loaded */
+	struct wlr_scene_tree *tree;
 };
 
 struct wm_wallpaper {
@@ -421,6 +420,70 @@ render_style_background(const struct wm_style *style, int width, int height)
 	return surf ? wp_buffer_from_cairo(surf) : NULL;
 }
 
+/* Workspace i's wallpaper, for an output of this size */
+static struct wlr_buffer *
+render_wallpaper(struct wm_server *server, int i, bool style_bg,
+	int width, int height)
+{
+	struct wm_config *config = server->config;
+	const char *bg_color = config->wallpaper_color ?
+		config->wallpaper_color : "#000000";
+	const char *own = i < config->wallpaper_path_count ?
+		config->wallpaper_paths[i] : NULL;
+	const char *path = own ? own : config->wallpaper;
+
+	struct wlr_buffer *buf = NULL;
+	if (style_bg && !own)
+		buf = render_style_background(server->style, width, height);
+	if (!buf && path)
+		buf = load_wallpaper(path, config->wallpaper_mode, bg_color,
+			width, height);
+	/* Fall back to solid color if no image */
+	if (!buf && config->wallpaper_color)
+		buf = wp_buffer_from_cairo(
+			render_solid_color(bg_color, width, height));
+	return buf;
+}
+
+/* Put workspace i's wallpaper on each output, in a tree of its own */
+static void
+create_entry(struct wm_wallpaper *wp, int i, bool style_bg,
+	const struct wlr_box *boxes, int box_count)
+{
+	struct wlr_buffer **bufs = calloc(box_count, sizeof(*bufs));
+	struct wlr_scene_tree *tree = wlr_scene_tree_create(wp->tree);
+	if (!bufs || !tree)
+		goto out;
+	for (int k = 0; k < box_count; k++) {
+		const struct wlr_box *box = &boxes[k];
+		/* Outputs of the same size share it */
+		struct wlr_buffer *buf = NULL;
+		for (int j = 0; j < k && !buf; j++) {
+			if (boxes[j].width == box->width &&
+			    boxes[j].height == box->height)
+				buf = bufs[j];
+		}
+		if (!buf)
+			buf = bufs[k] = render_wallpaper(wp->server, i,
+				style_bg, box->width, box->height);
+		struct wlr_scene_buffer *node = buf ?
+			wlr_scene_buffer_create(tree, buf) : NULL;
+		if (node)
+			wlr_scene_node_set_position(&node->node, box->x,
+				box->y);
+	}
+	/* The scene holds on to those it shows */
+	for (int k = 0; k < box_count; k++) {
+		if (bufs[k])
+			wlr_buffer_drop(bufs[k]);
+	}
+	/* Only show the first workspace's wallpaper */
+	wlr_scene_node_set_enabled(&tree->node, i == 0);
+	wp->entries[i].tree = tree;
+out:
+	free(bufs);
+}
+
 /* --- Public API --- */
 
 struct wm_wallpaper *
@@ -474,64 +537,24 @@ wm_wallpaper_create(struct wm_server *server)
 	}
 	wp->entry_count = count;
 
-	/* Get output dimensions for wallpaper rendering */
-	int width = 1920, height = 1080; /* fallback */
+	/* Where the outputs are */
+	int outputs = wl_list_length(&server->outputs), n = 0;
+	struct wlr_box fallback = { .width = 1920, .height = 1080 };
+	struct wlr_box *boxes = calloc(outputs + 1, sizeof(*boxes));
 	struct wm_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		struct wlr_box box;
-		wlr_output_layout_get_box(server->output_layout,
-			output->wlr_output, &box);
-		if (box.width > 0 && box.height > 0) {
-			width = box.width;
-			height = box.height;
+		if (!boxes)
 			break;
-		}
+		wlr_output_layout_get_box(server->output_layout,
+			output->wlr_output, &boxes[n]);
+		if (boxes[n].width > 0 && boxes[n].height > 0)
+			n++;
 	}
 
-	const char *bg_color = config->wallpaper_color ?
-		config->wallpaper_color : "#000000";
-
-	for (int i = 0; i < count; i++) {
-		/* Determine wallpaper source for this workspace */
-		const char *path = NULL;
-		if (i < config->wallpaper_path_count &&
-		    config->wallpaper_paths[i]) {
-			path = config->wallpaper_paths[i];
-		} else if (config->wallpaper) {
-			path = config->wallpaper;
-		}
-
-		struct wlr_buffer *buf = NULL;
-		bool own = i < config->wallpaper_path_count &&
-			config->wallpaper_paths[i];
-		if (style_bg && !own)
-			buf = render_style_background(server->style, width,
-				height);
-		if (!buf && path) {
-			buf = load_wallpaper(path, config->wallpaper_mode,
-				bg_color, width, height);
-		}
-
-		/* Fall back to solid color if no image */
-		if (!buf && config->wallpaper_color) {
-			cairo_surface_t *solid =
-				render_solid_color(bg_color, width, height);
-			if (solid)
-				buf = wp_buffer_from_cairo(solid);
-		}
-
-		if (buf) {
-			wp->entries[i].buffer = buf;
-			wp->entries[i].scene_buf =
-				wlr_scene_buffer_create(wp->tree, buf);
-			if (wp->entries[i].scene_buf) {
-				/* Only show the first workspace's wallpaper */
-				wlr_scene_node_set_enabled(
-					&wp->entries[i].scene_buf->node,
-					i == 0);
-			}
-		}
-	}
+	for (int i = 0; i < count; i++)
+		create_entry(wp, i, style_bg, n ? boxes : &fallback,
+			n ? n : 1);
+	free(boxes);
 
 	wlr_log(WLR_INFO, "wallpaper: initialized %d workspace wallpapers",
 		count);
@@ -544,13 +567,9 @@ wm_wallpaper_destroy(struct wm_wallpaper *wp)
 	if (!wp)
 		return;
 
-	for (int i = 0; i < wp->entry_count; i++) {
-		if (wp->entries[i].buffer)
-			wlr_buffer_drop(wp->entries[i].buffer);
-		/* scene_buf is destroyed with the tree */
-	}
 	free(wp->entries);
 
+	/* The entries' trees go with it */
 	if (wp->tree)
 		wlr_scene_node_destroy(&wp->tree->node);
 
@@ -567,15 +586,15 @@ wm_wallpaper_switch(struct wm_wallpaper *wp, int workspace_index)
 	/* Disable old, enable new */
 	if (wp->active_index >= 0 &&
 	    wp->active_index < wp->entry_count &&
-	    wp->entries[wp->active_index].scene_buf) {
+	    wp->entries[wp->active_index].tree) {
 		wlr_scene_node_set_enabled(
-			&wp->entries[wp->active_index].scene_buf->node,
+			&wp->entries[wp->active_index].tree->node,
 			false);
 	}
 
-	if (wp->entries[workspace_index].scene_buf) {
+	if (wp->entries[workspace_index].tree) {
 		wlr_scene_node_set_enabled(
-			&wp->entries[workspace_index].scene_buf->node,
+			&wp->entries[workspace_index].tree->node,
 			true);
 	}
 

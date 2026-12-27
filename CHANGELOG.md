@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FocusToolbar` shows which tool has the keyboard at once, and follows the
   arrow keys; the frame only appeared when the toolbar was redrawn for
   another reason.
+- With more than one monitor the wallpaper is drawn on each of them, at its
+  own size; only the first one had it.
 
 ## [2.0.1] - 2026-12-26
 
