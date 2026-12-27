@@ -274,6 +274,27 @@ save_free_geometry(struct wm_view *view, const struct wlr_box *now)
 	}
 }
 
+bool
+wm_view_own_geometry(struct wm_view *view, struct wlr_box *geo)
+{
+	bool both = view->maximized || view->lhalf || view->rhalf ||
+		view->tile.active;
+	if (view->fullscreen)
+		*geo = view->fullscreen_return;
+	else
+		wm_view_get_geometry(view, geo);
+	if (both || view->maximized_horiz) {
+		geo->x = view->saved_geometry.x;
+		geo->width = view->saved_geometry.width;
+	}
+	if (both || view->maximized_vert) {
+		geo->y = view->saved_geometry.y;
+		geo->height = view->saved_geometry.height;
+	}
+	return view->fullscreen || both || view->maximized_horiz ||
+		view->maximized_vert;
+}
+
 void
 wm_view_toggle_maximize(struct wm_view *view)
 {

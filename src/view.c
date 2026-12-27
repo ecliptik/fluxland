@@ -494,6 +494,11 @@ void
 wm_view_map_common(struct wm_view *view, bool want_maximized,
 	bool want_fullscreen)
 {
+	/* Mapped again: it was left as it was, to fade out */
+	if (view->fullscreen) {
+		view->fullscreen = view->fullscreen_shaded = false;
+		wm_view_update_fullscreen_frame(view);
+	}
 	view->mapped = true;
 	wm_pseudo_update(view);
 	view->app_id_at_map = view->app_id && *view->app_id;
@@ -735,6 +740,13 @@ wm_view_unmap_common(struct wm_view *view)
 		wlr_scene_node_set_enabled(&view->scene_tree->node, false);
 		wm_toolbar_update_iconbar(view->server->toolbar);
 	}
+	/* Mapped again it is a new window: placed, and in none of the states
+	 * it had (the client was told of them, and is again) */
+	view->maximized = view->maximized_vert = view->maximized_horiz = false;
+	view->lhalf = view->rhalf = false;
+	view->tile.active = view->snap_return.active = false;
+	view->minimized = false;
+	view->x = view->y = 0;
 	/* What was under it gets the pointer */
 	wm_cursor_rebase(view->server);
 }

@@ -927,6 +927,13 @@ wm_view_set_maximized_state(struct wm_view *view, bool m)
 	view->impl->set_maximized(view, m);
 }
 
+bool
+wm_view_own_geometry(struct wm_view *view, struct wlr_box *geo)
+{
+	*geo = (struct wlr_box){ view->x, view->y, 640, 480 };
+	return view->fullscreen;
+}
+
 void
 wm_view_set_fullscreen_state(struct wm_view *view, bool f)
 {

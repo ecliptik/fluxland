@@ -48,6 +48,7 @@
 #include "tabgroup.h"
 #include "toolbar.h"
 #include "view.h"
+#include "view_geometry.h"
 #include "workspace.h"
 #include "xwayland_shape.h"
 
@@ -649,6 +650,17 @@ handle_unmap(struct wl_listener *listener, void *data)
 		return;
 
 	wl_list_remove(&xview->commit.link);
+	/* A withdrawn window has no states (EWMH), and the size that is its
+	 * own: that is how it is mapped again */
+	struct wlr_xwayland_surface *xs = view->xsurface;
+	struct wlr_box own;
+	if (wm_view_own_geometry(view, &own)) {
+		xw_set_fullscreen(view, false);
+		xw_set_maximized(view, false);
+		if (own.width > 0 && own.height > 0)
+			wlr_xwayland_surface_configure(xs, xs->x, xs->y,
+				own.width, own.height);
+	}
 	wm_view_unmap_common(view);
 
 	/*

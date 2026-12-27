@@ -60,6 +60,10 @@ void wm_view_refit_all(struct wm_server *server);
  */
 void wm_view_clear_maximized(struct wm_view *view);
 
+/* The window's own geometry: what it goes back to from the states it is in
+ * (maximized, tiled, fullscreen), now when in none. True when it is in one */
+bool wm_view_own_geometry(struct wm_view *view, struct wlr_box *geo);
+
 /* Its frame hidden or shown, and its place in the scene, as its fullscreen
  * state has them */
 void wm_view_update_fullscreen_frame(struct wm_view *view);
