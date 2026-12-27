@@ -1357,6 +1357,7 @@ void wm_view_toggle_fullscreen(struct wm_view *view);
 void deiconify_view(struct wm_view *view);
 struct wlr_scene_tree *get_layer_tree(struct wm_server *server,
 	enum wm_view_layer layer);
+void wm_view_rehome(struct wm_view *view);
 bool get_view_output_area(struct wm_view *view, struct wlr_box *area);
 void move_view_to_output(struct wm_view *view, struct wm_output *out);
 void wm_view_refit(struct wm_view *view);

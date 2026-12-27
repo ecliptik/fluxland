@@ -19,6 +19,7 @@
 #include "output.h"
 #include "server.h"
 #include "view.h"
+#include "view_focus.h"
 #include "view_geometry.h"
 #include "workspace.h"
 
@@ -302,16 +303,8 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 		view->y = view->saved_geometry.y;
 		view->fullscreen = false;
 
-		/* Reparent back from overlay to workspace/sticky tree */
-		struct wlr_scene_tree *parent;
-		if (view->sticky) {
-			parent = view->server->sticky_tree;
-		} else if (view->workspace) {
-			parent = view->workspace->tree;
-		} else {
-			parent = view->server->view_tree;
-		}
-		wlr_scene_node_reparent(&view->scene_tree->node, parent);
+		/* Back from the overlay */
+		wm_view_rehome(view);
 
 		/* Show decorations and reposition XDG surface */
 		if (view->decoration) {
@@ -362,8 +355,7 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 		}
 
 		/* Reparent to overlay layer (above toolbar) */
-		wlr_scene_node_reparent(&view->scene_tree->node,
-			view->server->layer_overlay);
+		wm_view_rehome(view);
 	}
 
 	wm_view_set_fullscreen_state(view, view->fullscreen);

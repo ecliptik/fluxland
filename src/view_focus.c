@@ -391,6 +391,29 @@ get_layer_tree(struct wm_server *server, enum wm_view_layer layer)
 	}
 }
 
+static struct wlr_scene_tree *
+home_tree(struct wm_view *view)
+{
+	struct wm_server *server = view->server;
+	if (view->fullscreen)
+		return server->layer_overlay;
+	if (view->layer != WM_LAYER_NORMAL)
+		return get_layer_tree(server, view->layer);
+	if (view->sticky)
+		return server->sticky_tree;
+	return view->workspace ? view->workspace->tree :
+		server->view_layer_normal;
+}
+
+void
+wm_view_rehome(struct wm_view *view)
+{
+	/* A docked one is in the slit's */
+	if (!view->docked)
+		wlr_scene_node_reparent(&view->scene_tree->node,
+			home_tree(view));
+}
+
 void
 wm_view_set_layer(struct wm_view *view, enum wm_view_layer layer)
 {
@@ -403,21 +426,7 @@ wm_view_set_layer(struct wm_view *view, enum wm_view_layer layer)
 
 	view->layer = layer;
 
-	struct wlr_scene_tree *target;
-	if (layer == WM_LAYER_NORMAL) {
-		/* Normal layer: reparent to workspace or sticky tree */
-		if (view->sticky) {
-			target = view->server->sticky_tree;
-		} else if (view->workspace) {
-			target = view->workspace->tree;
-		} else {
-			target = view->server->view_layer_normal;
-		}
-	} else {
-		target = get_layer_tree(view->server, layer);
-	}
-
-	wlr_scene_node_reparent(&view->scene_tree->node, target);
+	wm_view_rehome(view);
 	wlr_scene_node_raise_to_top(&view->scene_tree->node);
 	wm_xwayland_view_raised(view);
 }

@@ -25,6 +25,7 @@
 #include "cursor.h"
 #include "mousebind.h"
 #include "view.h"
+#include "view_focus.h"
 #include "wallpaper.h"
 #include "workspace.h"
 
@@ -113,6 +114,25 @@ workspace_create(struct wm_server *server, const char *name, int index)
 
 	wl_list_insert(server->workspaces.prev, &ws->link);
 	return ws;
+}
+
+/*
+ * Move everything on a workspace to another, keeping the stacking: its
+ * windows, and with them the XWayland menus and overlays that were put
+ * among them (wm_xwayland_view_raised), which are no views.
+ */
+static void
+workspace_merge(struct wm_workspace *from, struct wm_workspace *into)
+{
+	struct wlr_scene_node *node, *next;
+	wl_list_for_each_safe(node, next, &from->tree->children, link)
+		wlr_scene_node_reparent(node, into->tree);
+
+	struct wm_view *view, *tmp;
+	wl_list_for_each_safe(view, tmp, &from->server->views, link) {
+		if (view->workspace == from)
+			wm_view_move_to_workspace(view, into);
+	}
 }
 
 static void
@@ -446,9 +466,9 @@ wm_view_move_to_workspace(struct wm_view *view,
 		return;
 	}
 
-	/* Reparent the view's scene tree to the new workspace tree */
+	/* (A sticky, fullscreen or layered one stays in the tree it has) */
 	view->workspace = workspace;
-	wlr_scene_node_reparent(&view->scene_tree->node, workspace->tree);
+	wm_view_rehome(view);
 
 	/* Update toolbar icon bar (view changed workspace) */
 	wm_toolbar_update_iconbar(view->server->toolbar);
@@ -598,12 +618,7 @@ wm_workspace_remove_last(struct wm_server *server)
 		return;
 	}
 
-	struct wm_view *view, *tmp;
-	wl_list_for_each_safe(view, tmp, &server->views, link) {
-		if (view->workspace == last) {
-			wm_view_move_to_workspace(view, prev_ws);
-		}
-	}
+	workspace_merge(last, prev_ws);
 
 	/* If current workspace is the last one, switch to previous */
 	if (server->current_workspace == last) {
@@ -651,11 +666,7 @@ wm_workspace_remove(struct wm_server *server, int index)
 		return;
 
 	/* Its windows join the neighbouring workspace */
-	struct wm_view *view, *tmp;
-	wl_list_for_each_safe(view, tmp, &server->views, link) {
-		if (view->workspace == gone)
-			wm_view_move_to_workspace(view, into);
-	}
+	workspace_merge(gone, into);
 
 	/* The later workspaces move down a place, windows and names */
 	for (int j = index; j < count - 1; j++) {
@@ -663,10 +674,7 @@ wm_workspace_remove(struct wm_server *server, int index)
 		struct wm_workspace *next = wm_workspace_get(server, j + 1);
 		if (!ws || !next)
 			break;
-		wl_list_for_each_safe(view, tmp, &server->views, link) {
-			if (view->workspace == next)
-				wm_view_move_to_workspace(view, ws);
-		}
+		workspace_merge(next, ws);
 		free(ws->name);
 		ws->name = next->name;
 		next->name = NULL;
@@ -726,17 +734,8 @@ wm_view_set_sticky(struct wm_view *view, bool sticky)
 
 	view->sticky = sticky;
 
-	if (sticky) {
-		/* Move to sticky tree (always visible) */
-		wlr_scene_node_reparent(&view->scene_tree->node,
-			view->server->sticky_tree);
-	} else {
-		/* Move back to its workspace tree */
-		if (view->workspace) {
-			wlr_scene_node_reparent(&view->scene_tree->node,
-				view->workspace->tree);
-		}
-	}
+	/* To the sticky tree (always visible), or back to its workspace's */
+	wm_view_rehome(view);
 
 	/* In per-output mode, refresh visibility */
 	if (is_per_output_mode(view->server))

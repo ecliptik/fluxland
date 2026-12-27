@@ -71,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another reason.
 - With more than one monitor the wallpaper is drawn on each of them, at its
   own size; only the first one had it.
+- Removing a workspace keeps its sticky windows sticky, its windows in the
+  same stacking order, and an X11 program's menus that were on it. Moving
+  a fullscreen or sticky window to another workspace no longer takes it
+  out of its layer, nor does leaving fullscreen or `Stick`.
 
 ## [2.0.1] - 2026-12-26
 

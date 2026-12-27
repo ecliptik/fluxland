@@ -32,6 +32,7 @@
 #define WM_TOOLBAR_H
 #define WM_EXT_WORKSPACE_H
 #define WM_VIEW_H
+#define WM_VIEW_FOCUS_H
 #define WM_WORKSPACE_H
 
 /* --- Stub wayland types --- */
@@ -291,6 +292,9 @@ wlr_scene_tree_create(struct wlr_scene_tree *parent)
 	struct wlr_scene_tree *t = &g_scene_tree_pool[g_scene_tree_next++];
 	memset(t, 0, sizeof(*t));
 	wl_list_init(&t->children);
+	t->node.parent = parent;
+	if (parent && parent->children.next)
+		wl_list_insert(parent->children.prev, &t->node.link);
 	return t;
 }
 
@@ -367,8 +371,20 @@ static void
 wlr_scene_node_reparent(struct wlr_scene_node *node,
 	struct wlr_scene_tree *new_parent)
 {
-	(void)node;
-	(void)new_parent;
+	if (node->parent == new_parent)
+		return;
+	if (node->link.next)
+		wl_list_remove(&node->link);
+	node->parent = new_parent;
+	wl_list_insert(new_parent->children.prev, &node->link);
+}
+
+/* As view_focus.c's */
+static void
+wm_view_rehome(struct wm_view *view)
+{
+	wlr_scene_node_reparent(&view->scene_tree->node, view->sticky ?
+		view->server->sticky_tree : view->workspace->tree);
 }
 
 static struct wlr_output *
@@ -1511,6 +1527,38 @@ test_workspace_remove_last_when_current(void)
 	printf("  PASS: workspace_remove_last_when_current\n");
 }
 
+/* What is on a removed workspace moves in its stacking order, also what is
+ * no view of ours (XWayland menus); a sticky window stays sticky */
+static void
+test_workspace_remove_last_merges_trees(void)
+{
+	init_test_server(3, WM_WORKSPACE_GLOBAL);
+	struct wm_workspace *last = wm_workspace_get(&test_server, 2);
+	struct wlr_scene_tree *into = wm_workspace_get(&test_server, 1)->tree;
+	setup_mock_view(0, last);
+	setup_mock_view(1, last);
+	setup_mock_view(2, last);
+	test_views[2].sticky = true;
+	struct wlr_scene_tree menu = { 0 };
+	wm_view_rehome(&test_views[1]);
+	wlr_scene_node_reparent(&menu.node, last->tree);
+	wm_view_rehome(&test_views[0]);
+	wm_view_rehome(&test_views[2]);
+
+	wm_workspace_remove_last(&test_server);
+	assert(into->children.next == &test_views[1].scene_tree->node.link);
+	assert(into->children.next->next == &menu.node.link);
+	assert(into->children.prev == &test_views[0].scene_tree->node.link);
+	assert(test_views[2].scene_tree->node.parent ==
+		test_server.sticky_tree);
+	assert(test_views[2].workspace->index == 1);
+
+	for (int i = 0; i < 3; i++)
+		wl_list_remove(&test_views[i].link);
+	cleanup_test_server();
+	printf("  PASS: workspace_remove_last_merges_trees\n");
+}
+
 /* Removing the workspace a slide goes to or comes from ends the slide */
 static void
 test_workspace_remove_last_ends_slide(void)
@@ -2044,6 +2092,7 @@ main(void)
 	test_workspace_remove_last_refuses_single();
 	test_workspace_remove_last_moves_views();
 	test_workspace_remove_last_when_current();
+	test_workspace_remove_last_merges_trees();
 	test_workspace_remove_last_ends_slide();
 	test_workspace_remove_middle();
 
