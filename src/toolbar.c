@@ -263,6 +263,24 @@ parse_tool(struct wm_toolbar *toolbar, const char *name,
 }
 
 static void
+free_toolbar_tools(struct wm_toolbar *toolbar)
+{
+	for (int i = 0; i < toolbar->tool_count; i++) {
+		free(toolbar->tools[i].hit_boxes);
+		free(toolbar->tools[i].label);
+		free(toolbar->tools[i].commands);
+		free(toolbar->tools[i].button_name);
+	}
+	free(toolbar->tools);
+	toolbar->tools = NULL;
+	toolbar->tool_count = 0;
+	toolbar->iconbar_tool = NULL;
+	toolbar->clock_tool = NULL;
+	toolbar->ws_name_tool = NULL;
+	toolbar->pressed_tool = -1;
+}
+
+static void
 parse_toolbar_tools(struct wm_toolbar *toolbar, const char *tools_str)
 {
 	toolbar->tools = NULL;
@@ -1340,6 +1358,16 @@ clock_timer_cb(void *data)
 	return 0;
 }
 
+/* toolbar.tools of the init */
+static void
+parse_config_tools(struct wm_toolbar *toolbar)
+{
+	struct wm_config *config = toolbar->server->config;
+	parse_toolbar_tools(toolbar, config && config->toolbar_tools ?
+		config->toolbar_tools : "prevworkspace workspacename "
+			"nextworkspace iconbar clock");
+}
+
 /* --- Public API --- */
 
 struct wm_toolbar *
@@ -1402,16 +1430,7 @@ wm_toolbar_create(struct wm_server *server)
 		return NULL;
 	}
 
-	/* Parse toolbar tools from config */
-	const char *tools_str = NULL;
-	if (server->config && server->config->toolbar_tools) {
-		tools_str = server->config->toolbar_tools;
-	}
-	if (!tools_str) {
-		tools_str = "prevworkspace workspacename "
-			"nextworkspace iconbar clock";
-	}
-	parse_toolbar_tools(toolbar, tools_str);
+	parse_config_tools(toolbar);
 
 	/* Set visibility: hide if auto-hide is enabled */
 	bool initially_visible = toolbar->visible && toolbar->shown;
@@ -1461,14 +1480,7 @@ wm_toolbar_destroy(struct wm_toolbar *toolbar)
 		wlr_scene_node_destroy(&toolbar->scene_tree->node);
 	}
 
-	/* Free tool hit boxes */
-	for (int i = 0; i < toolbar->tool_count; i++) {
-		free(toolbar->tools[i].hit_boxes);
-		free(toolbar->tools[i].label);
-		free(toolbar->tools[i].commands);
-		free(toolbar->tools[i].button_name);
-	}
-	free(toolbar->tools);
+	free_toolbar_tools(toolbar);
 
 	free(toolbar->ib_boxes);
 	free(toolbar->ib_entries);
@@ -1797,6 +1809,20 @@ wm_toolbar_relayout(struct wm_toolbar *toolbar)
 	struct wm_output *o;
 	wl_list_for_each(o, &toolbar->server->outputs, link)
 		wm_output_arrange(o);
+}
+
+void
+wm_toolbar_reconfigure(struct wm_toolbar *toolbar)
+{
+	if (!toolbar)
+		return;
+	for (int i = 0; i < toolbar->tool_count; i++) {
+		if (toolbar->tools[i].buf)
+			wlr_scene_node_destroy(&toolbar->tools[i].buf->node);
+	}
+	free_toolbar_tools(toolbar);
+	parse_config_tools(toolbar);
+	wm_toolbar_relayout(toolbar);
 }
 
 void

@@ -365,13 +365,13 @@ wm_server_reconfigure(struct wm_server *server)
 	/* 8. Reapply XKB keyboard layout (always — from init file) */
 	wm_keyboard_apply_config(server);
 
-	/* 9. Refresh toolbar (if style changed) */
-	if (style_changed && server->toolbar) {
-		wm_toolbar_relayout(server->toolbar);
+	/* 9. Refresh toolbar (always — the init has its settings) */
+	if (server->toolbar) {
+		wm_toolbar_reconfigure(server->toolbar);
 	}
 
-	/* 10. Refresh slit (if style changed) */
-	if (style_changed && server->slit) {
+	/* 10. Refresh slit (always — likewise) */
+	if (server->slit) {
 		wm_slit_relayout(server->slit);
 	}
 
@@ -383,8 +383,9 @@ wm_server_reconfigure(struct wm_server *server)
 		server->wallpaper = wm_wallpaper_create(server);
 	}
 
-	/* 11. Refresh all view decorations (if style changed) */
-	if (style_changed && server->style)
+	/* 11. Refresh all view decorations (always — the titlebar's buttons
+	 * and the tabs are the init's) */
+	if (server->style)
 		wm_server_refresh_frames(server);
 
 	wlr_log(WLR_INFO, "%s", "configuration reloaded");

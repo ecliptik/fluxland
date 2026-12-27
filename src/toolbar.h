@@ -178,6 +178,9 @@ void wm_toolbar_reserve(struct wm_toolbar *toolbar, struct wm_output *output,
 /* Recalculate toolbar geometry (call on output resize) */
 void wm_toolbar_relayout(struct wm_toolbar *toolbar);
 
+/* The init was read again: its tools and all else (Reconfigure) */
+void wm_toolbar_reconfigure(struct wm_toolbar *toolbar);
+
 /*
  * SetToolbarHead: put the toolbar on a head, given by number as toolbar.onhead
  * has (from 1), until the next one or until it is "" or 0 (the configured

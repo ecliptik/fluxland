@@ -1158,6 +1158,12 @@ static struct wm_toolbar *wm_toolbar_create(struct wm_server *server)
 	return &dummy;
 }
 
+static void wm_toolbar_reconfigure(struct wm_toolbar *toolbar)
+{
+	(void)toolbar;
+	g_toolbar_relayout_count++;
+}
+
 static void wm_toolbar_relayout(struct wm_toolbar *toolbar)
 {
 	(void)toolbar;
