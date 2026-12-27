@@ -343,6 +343,7 @@ struct wlr_tablet_pad_strip_event {
 
 struct wm_view {
 	int id;
+	struct wl_list link;
 };
 
 struct wm_idle {
@@ -358,6 +359,7 @@ struct wm_server {
 	struct wlr_seat *seat;
 	struct wlr_output_layout *output_layout;
 	struct wlr_tablet_manager_v2 *tablet_manager;
+	struct wl_list views;
 	struct wl_list tablets;
 	struct wl_list tablet_pads;
 	struct wm_idle idle;
@@ -797,6 +799,7 @@ test_tablet_tool_setup(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -838,6 +841,7 @@ test_tablet_pad_setup(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -912,6 +916,7 @@ test_tool_axis_warps_cursor(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -971,6 +976,7 @@ test_tool_axis_pressure(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1029,6 +1035,7 @@ test_tool_proximity_in(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1090,6 +1097,7 @@ test_tool_proximity_out(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1145,8 +1153,10 @@ test_tool_tip_down_focuses_view(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
+	wl_list_insert(&server.views, &view.link);
 
 	struct wlr_tablet wlr_tab = {0};
 	wlr_tab.base.type = WLR_INPUT_DEVICE_TABLET;
@@ -1188,6 +1198,13 @@ test_tool_tip_down_focuses_view(void)
 	assert(g_focus_view_count == 1);
 	assert(g_focus_view_last == &view);
 
+	/* On a panel: its node's data is no window */
+	int panel;
+	view_tree.node.data = &panel;
+	tip_listener->notify(tip_listener, &event);
+	assert(g_tool_down_count == 2);
+	assert(g_focus_view_count == 1);
+
 	wm_tablet_finish(&server);
 
 	printf("PASS: test_tool_tip_down_focuses_view\n");
@@ -1208,6 +1225,7 @@ test_tool_tip_up(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1257,6 +1275,7 @@ test_tool_button_pressed(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1303,6 +1322,7 @@ test_pad_button(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1351,6 +1371,7 @@ test_pad_ring(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1400,6 +1421,7 @@ test_pad_strip(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1449,6 +1471,7 @@ test_tablet_destroy_cleanup(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1486,6 +1509,7 @@ test_pad_destroy_cleanup(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1529,6 +1553,7 @@ test_tablet_finish_cleans_all(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 

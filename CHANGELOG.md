@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - So did the touchpad's workspace gesture
 - The lock screen was asked to resize at every frame; now when its monitor
   changes, and it follows a monitor that is moved
+- A stylus tap on a panel crashed, taking the panel for a window
 
 ## [2.0.1] - 2026-12-26
 

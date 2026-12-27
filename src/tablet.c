@@ -71,6 +71,26 @@ struct wm_tablet_pad {
 };
 
 /*
+ * The view a scene node belongs to.  Layer surfaces and others keep data of
+ * their own on their nodes: only a wm_view of ours is one.
+ */
+static struct wm_view *
+view_of_node(struct wm_server *server, struct wlr_scene_node *node)
+{
+	struct wlr_scene_tree *tree = node->parent;
+	while (tree && !tree->node.data)
+		tree = tree->node.parent;
+	if (!tree)
+		return NULL;
+	struct wm_view *view;
+	wl_list_for_each(view, &server->views, link) {
+		if (view == tree->node.data)
+			return view;
+	}
+	return NULL;
+}
+
+/*
  * Find the view under the given layout coordinates, returning the
  * wlr_surface and surface-local coordinates.
  */
@@ -88,23 +108,8 @@ tablet_view_at(struct wm_server *server, double lx, double ly,
 		wlr_scene_buffer_from_node(node);
 	struct wlr_scene_surface *scene_surface =
 		wlr_scene_surface_try_from_buffer(scene_buffer);
-	if (!scene_surface) {
-		struct wlr_scene_tree *tree = node->parent;
-		while (tree && !tree->node.data) {
-			tree = tree->node.parent;
-		}
-		if (surface)
-			*surface = NULL;
-		return tree ? tree->node.data : NULL;
-	}
-
-	*surface = scene_surface->surface;
-
-	struct wlr_scene_tree *tree = node->parent;
-	while (tree && !tree->node.data) {
-		tree = tree->node.parent;
-	}
-	return tree ? tree->node.data : NULL;
+	*surface = scene_surface ? scene_surface->surface : NULL;
+	return view_of_node(server, node);
 }
 
 /*
