@@ -1369,7 +1369,7 @@ handle_cursor_swipe_begin(struct wl_listener *listener, void *data)
 	struct wlr_pointer_swipe_begin_event *event = data;
 
 	/* Check if this gesture should be intercepted by the compositor */
-	if (server->config &&
+	if (server->config && !wm_session_is_locked(server) &&
 	    server->config->gesture_workspace_switch &&
 	    (int)event->fingers == server->config->gesture_workspace_fingers) {
 		server->gesture_state.active = true;
@@ -1393,8 +1393,9 @@ handle_cursor_swipe_update(struct wl_listener *listener, void *data)
 	struct wlr_pointer_swipe_update_event *event = data;
 
 	if (server->gesture_state.active) {
-		if (server->gesture_state.consumed)
-			return; /* already triggered action */
+		if (server->gesture_state.consumed ||
+		    wm_session_is_locked(server))
+			return; /* already triggered action, or locked since */
 
 		server->gesture_state.dx_accum += event->dx;
 		server->gesture_state.dy_accum += event->dy;

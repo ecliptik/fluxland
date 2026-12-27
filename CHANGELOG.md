@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nor does an X11 menu that asks for the keyboard
 - The mouse wheel over the toolbar (or on the desktop, before the lock screen
   drew itself) switched workspaces with the screen locked
+- So did the touchpad's workspace gesture
 
 ## [2.0.1] - 2026-12-26
 

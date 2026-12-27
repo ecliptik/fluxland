@@ -1561,8 +1561,9 @@ static void wm_view_set_sticky(struct wm_view *view, bool sticky)
 static struct wm_workspace g_workspaces[4] = { {0}, {1}, {2}, {3} };
 static int g_active_ws;
 static int g_take_to_ws = -1, g_send_to_ws = -1, g_switch_to_ws = -1;
+static int g_switch_next_count;
 static void wm_workspace_switch_next(struct wm_server *server)
-	{ (void)server; }
+	{ (void)server; g_switch_next_count++; }
 static void wm_workspace_switch_prev(struct wm_server *server)
 	{ (void)server; }
 static void wm_workspace_switch(struct wm_server *server, int idx)
@@ -3392,6 +3393,38 @@ test_handle_touch_cancel(void)
 	printf("  PASS: handle_touch_cancel\n");
 }
 
+/* The workspace swipe: not on the lock screen */
+static void
+test_handle_swipe_locked(void)
+{
+	setup_with_cursor_init();
+	struct wm_config *saved = test_server.config, config = {0};
+	config.gesture_workspace_switch = true;
+	config.gesture_workspace_fingers = 3;
+	config.gesture_swipe_threshold = 100.0;
+	test_server.config = &config;
+	struct wlr_pointer_swipe_begin_event begin = { .fingers = 3 };
+	struct wlr_pointer_swipe_update_event update = { .dx = 150.0 };
+	struct wlr_pointer_swipe_end_event end = {0};
+
+	for (int locked = 0; locked < 2; locked++) {
+		g_switch_next_count = 0;
+		test_server.session_lock.locked = locked;
+		test_server.cursor_swipe_begin.notify(
+			&test_server.cursor_swipe_begin, &begin);
+		test_server.cursor_swipe_update.notify(
+			&test_server.cursor_swipe_update, &update);
+		test_server.cursor_swipe_end.notify(
+			&test_server.cursor_swipe_end, &end);
+		assert(g_switch_next_count == (locked ? 0 : 1));
+	}
+
+	test_server.session_lock.locked = false;
+	test_server.config = saved;
+	teardown_cursor_init();
+	printf("  PASS: handle_swipe_locked\n");
+}
+
 /*
  * Test 72: gesture handlers (swipe, pinch, hold).
  */
@@ -4246,6 +4279,7 @@ main(void)
 	test_handle_cursor_frame();
 	test_handle_touch_events();
 	test_handle_touch_cancel();
+	test_handle_swipe_locked();
 	test_handle_gesture_events();
 
 	/* button release with interactive modes */
