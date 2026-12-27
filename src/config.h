@@ -146,6 +146,7 @@ struct wm_input_rule {
 	double accel_speed;        /* -1.0 .. 1.0 */
 	int scroll_method;         /* 0 none, 1 twofinger, 2 edge, 3 button */
 	int scroll_button;         /* linux button code for scrollMethod button */
+	int horizontal_scroll;     /* bool; fluxland's own, not libinput's */
 	int click_method;          /* 0 none, 1 buttonareas, 2 clickfinger */
 	int send_events;           /* 0 enabled, 1 disabled, 2 off w/ ext mouse */
 };

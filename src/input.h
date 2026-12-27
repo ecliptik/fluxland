@@ -14,6 +14,7 @@
 
 #include "config.h"
 
+struct wlr_input_device;
 struct wm_server;
 
 /* Register input handlers (new_input, seat request_cursor, etc.) */
@@ -28,6 +29,11 @@ void wm_input_finish(struct wm_server *server);
 
 /* Re-apply session.input.* settings to every pointer (reconfigure) */
 void wm_input_apply_config(struct wm_server *server);
+
+/* Whether horizontal scrolling from this device is used
+ * (session.input.*.horizontalScroll) */
+bool wm_input_horizontal_scroll(struct wm_server *server,
+	struct wlr_input_device *device);
 
 /* Which session.switch.* command a switch flip runs */
 enum wm_switch_event wm_switch_event_for(enum wlr_switch_type type,

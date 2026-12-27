@@ -164,3 +164,35 @@ wm_input_config_apply(struct libinput_device *d, const char *name,
 			apply_rule(d, &rules[i]);
 	}
 }
+
+bool
+wm_input_config_horizontal_scroll(struct libinput_device *d,
+	const char *name, const struct wm_input_rule *rules, int count)
+{
+	char key[256];
+	wm_input_device_key(name, key, sizeof(key));
+	bool touchpad = wm_input_device_is_touchpad(d);
+
+	/* The most specific rule that says anything wins */
+	int best = 0;
+	bool on = true;
+	for (int i = 0; i < count; i++) {
+		const struct wm_input_rule *r = &rules[i];
+		int rank = 0;
+		if (r->horizontal_scroll < 0)
+			continue;
+		if (r->scope == WM_INPUT_SCOPE_ALL)
+			rank = 1;
+		else if (r->scope == (touchpad ? WM_INPUT_SCOPE_TOUCHPAD :
+				WM_INPUT_SCOPE_POINTER))
+			rank = 2;
+		else if (r->scope == WM_INPUT_SCOPE_DEVICE && r->device &&
+		    strcmp(r->device, key) == 0)
+			rank = 3;
+		if (rank > best) {
+			best = rank;
+			on = r->horizontal_scroll;
+		}
+	}
+	return on;
+}

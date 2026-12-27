@@ -567,6 +567,7 @@ static const struct init_key_spec input_settings[] = {
 	{"accelSpeed", VT_STRING, 0, 0, NULL}, /* -1.0 .. 1.0, below */
 	{"scrollMethod", VT_ENUM, 0, 0, valid_scroll_methods},
 	{"scrollButton", VT_INT, 1, 0x2ff, NULL},
+	{"horizontalScroll", VT_BOOL, 0, 0, NULL},
 	{"clickMethod", VT_ENUM, 0, 0, valid_click_methods},
 	{"sendEvents", VT_ENUM, 0, 0, valid_send_events},
 };

@@ -240,6 +240,7 @@ rule(enum wm_input_scope scope, char *device)
 	r.accel_profile = -1;
 	r.accel_speed = NAN;
 	r.scroll_method = r.scroll_button = r.click_method = -1;
+	r.horizontal_scroll = -1;
 	r.send_events = -1;
 	return r;
 }
@@ -381,6 +382,42 @@ test_unsupported_settings_skipped(void)
 	printf("  PASS: unsupported_settings_skipped\n");
 }
 
+static void
+test_horizontal_scroll(void)
+{
+	struct libinput_device pad, mouse;
+	fake_init(&pad, true);
+	fake_init(&mouse, false);
+	struct wm_input_rule rules[4];
+	/* Most specific first: the order in the file doesn't matter */
+	rules[0] = rule(WM_INPUT_SCOPE_DEVICE, "My_Pad");
+	rules[1] = rule(WM_INPUT_SCOPE_TOUCHPAD, NULL);
+	rules[2] = rule(WM_INPUT_SCOPE_POINTER, NULL);
+	rules[3] = rule(WM_INPUT_SCOPE_ALL, NULL);
+
+	/* On unless turned off */
+	assert(wm_input_config_horizontal_scroll(&pad, "My Pad", NULL, 0));
+	assert(wm_input_config_horizontal_scroll(&pad, "My Pad", rules, 4));
+
+	/* Touchpads only */
+	rules[1].horizontal_scroll = 0;
+	assert(!wm_input_config_horizontal_scroll(&pad, "My Pad", rules, 4));
+	assert(wm_input_config_horizontal_scroll(&mouse, "Mouse", rules, 4));
+
+	/* The device's own setting wins over its type's */
+	rules[0].horizontal_scroll = 1;
+	assert(wm_input_config_horizontal_scroll(&pad, "My Pad", rules, 4));
+	assert(!wm_input_config_horizontal_scroll(&pad, "Other", rules, 4));
+
+	/* The type's wins over every device's */
+	rules[3].horizontal_scroll = 0;
+	rules[2].horizontal_scroll = 1;
+	assert(wm_input_config_horizontal_scroll(&mouse, "Mouse", rules, 4));
+	rules[2].horizontal_scroll = -1;
+	assert(!wm_input_config_horizontal_scroll(&mouse, "Mouse", rules, 4));
+	printf("  PASS: horizontal_scroll\n");
+}
+
 int
 main(void)
 {
@@ -390,6 +427,7 @@ main(void)
 	test_scopes_by_device_type();
 	test_specific_wins();
 	test_unsupported_settings_skipped();
+	test_horizontal_scroll();
 	printf("All input_config tests passed.\n");
 	return 0;
 }

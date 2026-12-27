@@ -132,6 +132,7 @@ session.screen0.toolbar.widthPercent: 72
 # session.input.touchpad.naturalScroll: true
 # session.input.touchpad.disableWhileTyping: true
 # session.input.touchpad.clickMethod: clickFinger
+# session.input.touchpad.horizontalScroll: false
 # session.input.pointer.accelProfile: flat
 # session.input.pointer.accelSpeed: 0.0
 # session.input.device.Logitech_USB_Trackball.scrollMethod: button

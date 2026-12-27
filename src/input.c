@@ -44,6 +44,19 @@ configure_pointer(struct wm_server *server, struct wlr_input_device *device)
 		server->config->input_rule_count);
 }
 
+bool
+wm_input_horizontal_scroll(struct wm_server *server,
+	struct wlr_input_device *device)
+{
+	if (!server->config || server->config->input_rule_count == 0 ||
+	    !wlr_input_device_is_libinput(device))
+		return true;
+	return wm_input_config_horizontal_scroll(
+		wlr_libinput_get_device_handle(device), device->name,
+		server->config->input_rules,
+		server->config->input_rule_count);
+}
+
 static void
 handle_pointer_destroy(struct wl_listener *listener, void *data)
 {

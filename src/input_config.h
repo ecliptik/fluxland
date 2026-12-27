@@ -27,4 +27,11 @@ bool wm_input_device_is_touchpad(struct libinput_device *d);
 void wm_input_config_apply(struct libinput_device *d, const char *name,
 	const struct wm_input_rule *rules, int count);
 
+/*
+ * Whether this device's horizontal scrolling is used (horizontalScroll).
+ * libinput can't turn it off, so fluxland drops the events instead.
+ */
+bool wm_input_config_horizontal_scroll(struct libinput_device *d,
+	const char *name, const struct wm_input_rule *rules, int count);
+
 #endif /* WM_INPUT_CONFIG_H */

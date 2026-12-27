@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `session.input.*.horizontalScroll: false` ignores a device's sideways
+  scrolling, for all devices, touchpads, other pointers or one device
+
 ## [2.0.1] - 2026-12-26
 
 ### Added

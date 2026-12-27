@@ -68,6 +68,7 @@
 #define WM_FRACTIONAL_SCALE_H
 #define WM_GAMMA_CONTROL_H
 #define WM_IDLE_H
+#define WM_INPUT_H
 #define WM_IPC_H
 #define WM_KEYBIND_H
 #define WM_MOUSEBIND_H
@@ -503,6 +504,7 @@ struct wlr_relative_pointer_manager_v1;
 
 /* Wayland protocol constants */
 #define WL_POINTER_AXIS_VERTICAL_SCROLL 0
+#define WL_POINTER_AXIS_HORIZONTAL_SCROLL 1
 #define WL_POINTER_AXIS_SOURCE_WHEEL 0
 #define WL_POINTER_BUTTON_STATE_RELEASED 0
 #define WL_POINTER_BUTTON_STATE_PRESSED 1
@@ -1404,11 +1406,14 @@ wlr_seat_pointer_notify_button(struct wlr_seat *seat, uint32_t time,
 	(void)seat; (void)time; (void)button; (void)state;
 }
 
+static int g_axis_notify_count;
+
 static void
 wlr_seat_pointer_notify_axis(struct wlr_seat *seat, uint32_t time,
 	uint32_t orient, double delta, int32_t delta_d,
 	uint32_t src, uint32_t rel_dir)
 {
+	g_axis_notify_count++;
 	(void)seat; (void)time; (void)orient; (void)delta;
 	(void)delta_d; (void)src; (void)rel_dir;
 }
@@ -1724,6 +1729,17 @@ static void wm_snap_picker_target(const struct wm_config *c,
 static void snap_picker_show(struct wm_server *s, const struct wlr_box *u,
 	int l, int c) { (void)s; (void)u; (void)l; (void)c; }
 static void snap_picker_destroy(struct wm_server *s) { (void)s; }
+
+/* --- input.c: horizontalScroll of the device --- */
+static bool g_horizontal_scroll = true;
+
+static bool
+wm_input_horizontal_scroll(struct wm_server *server,
+	struct wlr_input_device *device)
+{
+	(void)server; (void)device;
+	return g_horizontal_scroll;
+}
 
 #include "pixel_buffer.c"
 #include "cursor_snap.c"
@@ -3240,6 +3256,37 @@ test_handle_cursor_axis(void)
 	printf("  PASS: handle_cursor_axis\n");
 }
 
+/* horizontalScroll: false drops sideways scrolling, and only that */
+static void
+test_handle_cursor_axis_horizontal_off(void)
+{
+	setup_with_cursor_init();
+	struct wlr_pointer ptr = {0};
+	struct wlr_pointer_axis_event event = {
+		.pointer = &ptr,
+		.time_msec = 5000,
+		.orientation = WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+		.delta = 15.0,
+		.source = 1, /* finger */
+	};
+
+	g_axis_notify_count = 0;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_axis_notify_count == 1);
+
+	g_horizontal_scroll = false;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_axis_notify_count == 1);
+
+	event.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_axis_notify_count == 2);
+
+	g_horizontal_scroll = true;
+	teardown_cursor_init();
+	printf("  PASS: handle_cursor_axis_horizontal_off\n");
+}
+
 /*
  * Test 69: handle_cursor_frame forwards frame event.
  */
@@ -4165,6 +4212,7 @@ main(void)
 	test_handle_cursor_button_locked();
 	test_handle_cursor_button_double_click();
 	test_handle_cursor_axis();
+	test_handle_cursor_axis_horizontal_off();
 	test_handle_cursor_frame();
 	test_handle_touch_events();
 	test_handle_touch_cancel();

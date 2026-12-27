@@ -1392,6 +1392,7 @@ input_rule_init(struct wm_input_rule *r)
 	r->accel_speed = NAN;
 	r->scroll_method = -1;
 	r->scroll_button = -1;
+	r->horizontal_scroll = -1;
 	r->click_method = -1;
 	r->send_events = -1;
 }
@@ -1503,7 +1504,9 @@ set_input_setting(struct wm_input_rule *r, const char *name,
 		long b = strtol(val, &end, 10);
 		if (*end == '\0' && b > 0 && b < 0x300)
 			r->scroll_button = (int)b;
-	} else if (strcasecmp(name, "clickMethod") == 0)
+	} else if (strcasecmp(name, "horizontalScroll") == 0)
+		r->horizontal_scroll = parse_tristate_bool(val);
+	else if (strcasecmp(name, "clickMethod") == 0)
 		r->click_method = parse_choice(val, clicks, 3);
 	else if (strcasecmp(name, "sendEvents") == 0)
 		r->send_events = parse_choice(val, sends, 3);

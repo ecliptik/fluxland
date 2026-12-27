@@ -488,6 +488,14 @@ wm_input_config_apply(struct libinput_device *d, const char *name,
 	g_config_apply_name = name;
 }
 
+static bool
+wm_input_config_horizontal_scroll(struct libinput_device *d,
+	const char *name, const struct wm_input_rule *rules, int count)
+{
+	(void)d; (void)name; (void)rules; (void)count;
+	return false; /* turned off by a rule */
+}
+
 struct wm_server {
 	struct wlr_backend *backend;
 	struct wlr_cursor *cursor;
@@ -630,6 +638,27 @@ test_new_input_pointer(void)
 	g_is_libinput = false;
 
 	printf("PASS: test_new_input_pointer\n");
+}
+
+/* horizontalScroll: only rules for libinput devices turn it off */
+static void
+test_horizontal_scroll(void)
+{
+	struct wm_input_rule rule = {0};
+	struct wm_config config = {0};
+	struct wm_server server = {0};
+	struct wlr_input_device device = {0};
+
+	g_is_libinput = true;
+	assert(wm_input_horizontal_scroll(&server, &device)); /* no config */
+	server.config = &config;
+	assert(wm_input_horizontal_scroll(&server, &device)); /* no rules */
+	config.input_rules = &rule;
+	config.input_rule_count = 1;
+	assert(!wm_input_horizontal_scroll(&server, &device));
+	g_is_libinput = false; /* a virtual pointer, say */
+	assert(wm_input_horizontal_scroll(&server, &device));
+	printf("PASS: test_horizontal_scroll\n");
 }
 
 static void
@@ -1219,6 +1248,7 @@ test_switch_events(void)
 int
 main(void)
 {
+	test_horizontal_scroll();
 	test_new_input_keyboard();
 	test_new_input_pointer();
 	test_new_input_touch();

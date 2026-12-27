@@ -47,6 +47,7 @@
 #include "decoration.h"
 #include "render.h"
 #include "idle.h"
+#include "input.h"
 #include "menu.h"
 #include "mousebind.h"
 #include "output.h"
@@ -1562,6 +1563,11 @@ handle_cursor_axis(struct wl_listener *listener, void *data)
 	struct wm_server *server =
 		wl_container_of(listener, server, cursor_axis);
 	struct wlr_pointer_axis_event *event = data;
+
+	/* Turned off for this device (horizontalScroll) */
+	if (event->orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL &&
+	    !wm_input_horizontal_scroll(server, &event->pointer->base))
+		return;
 
 	/* The wheel is buttons 4-7 to mouse bindings */
 	if (handle_wheel_binding(server, event))

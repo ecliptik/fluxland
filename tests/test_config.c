@@ -1661,6 +1661,7 @@ test_input_rules(void)
 		"session.input.touchpad.tapButtonMap: lmr\n"
 		"session.input.touchpad.scrollMethod: twoFinger\n"
 		"session.input.touchpad.clickMethod: clickFinger\n"
+		"session.input.touchpad.horizontalScroll: false\n"
 		"session.input.pointer.accelProfile: flat\n"
 		"session.input.pointer.accelSpeed: -0.5\n"
 		"session.input.device.Logitech_USB_Trackball.scrollMethod: button\n"
@@ -1688,6 +1689,7 @@ test_input_rules(void)
 	assert(tp->tap == 1 && tp->tap_button_map == 1);
 	assert(tp->scroll_method == 1 && tp->click_method == 2);
 	assert(tp->natural_scroll == -1);
+	assert(tp->horizontal_scroll == 0 && all->horizontal_scroll == -1);
 	assert(ptr->accel_profile == 0 && ptr->accel_speed == -0.5);
 	assert(strcmp(dev->device, "Logitech_USB_Trackball") == 0);
 	assert(dev->scroll_method == 3 && dev->scroll_button == 276);
