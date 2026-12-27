@@ -2209,6 +2209,26 @@ test_execute_null_safety(void)
 	printf("  PASS: execute_null_safety\n");
 }
 
+/* Of a menu's choices, the one picked is marked, in place of the last */
+static void
+test_choice_is_exclusive(void)
+{
+	setup_server();
+	struct wm_menu *menu = menu_create(&test_server, "Test");
+	for (int i = 0; i < 3; i++)
+		add_choice_item(menu, "x", "focus_policy", i, 0);
+	struct wm_menu_item *a = menu_get_item(menu, 0);
+	struct wm_menu_item *b = menu_get_item(menu, 1);
+	assert(a->checked && !b->checked);
+	execute_menu_item(menu, b);
+	assert(!a->checked && b->checked);
+	execute_menu_item(menu, b);
+	assert(b->checked);
+
+	wm_menu_destroy(menu);
+	printf("  PASS: choice_is_exclusive\n");
+}
+
 /* A click: pressed, then let go there (items run on release, as in
  * FbTk::Menu) */
 static bool
@@ -6374,6 +6394,7 @@ main(void)
 	test_execute_command();
 	test_execute_remember();
 	test_execute_null_safety();
+	test_choice_is_exclusive();
 
 	/* Button interaction */
 	test_button_activates_item();

@@ -77,6 +77,7 @@ struct wm_menu_item {
 	void *callback_data;	/* WM_MENU_CALLBACK */
 	bool checked;		/* Fluxbox-style state dot indicator */
 	bool toggle;		/* on or off: menu.unselected.pixmap when off */
+	bool choice;		/* one of its menu's choices: only one is on */
 	struct wl_list link;	/* wm_menu.items */
 };
 

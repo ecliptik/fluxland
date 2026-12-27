@@ -455,67 +455,6 @@ handle_config_command(struct wm_server *server, const char *cmd)
 		wm_slit_relayout(server->slit);
 }
 
-static struct wm_menu *
-create_focus_submenu(struct wm_server *server)
-{
-	struct wm_menu *menu = menu_create(server, _("Focus Model"));
-	if (!menu)
-		return NULL;
-
-	struct { const char *label; const char *cmd; } items[] = {
-		{N_("Click To Focus"),    "config:focus_policy 0"},
-		{N_("Sloppy Focus"),      "config:focus_policy 1"},
-		{N_("Strict Mouse Focus"),"config:focus_policy 2"},
-	};
-
-	for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
-		struct wm_menu_item *item = menu_item_create(
-			WM_MENU_COMMAND, _(items[i].label));
-		if (item) {
-			item->command = strdup(items[i].cmd);
-			wl_list_insert(menu->items.prev, &item->link);
-		}
-	}
-
-	return menu;
-}
-
-static struct wm_menu *
-create_tab_placement_submenu(struct wm_server *server)
-{
-	struct wm_menu *menu = menu_create(server, _("Tab Placement"));
-	if (!menu)
-		return NULL;
-
-	struct { const char *label; const char *cmd; } items[] = {
-		{N_("Top Left"),     "config:tab_placement 0"},
-		{N_("Top Center"),   "config:tab_placement 1"},
-		{N_("Top Right"),    "config:tab_placement 2"},
-		{N_("Bottom Left"),  "config:tab_placement 3"},
-		{N_("Bottom Center"), "config:tab_placement 4"},
-		{N_("Bottom Right"), "config:tab_placement 5"},
-		{N_("Left Top"),     "config:tab_placement 6"},
-		{N_("Left Center"),  "config:tab_placement 7"},
-		{N_("Left Bottom"),  "config:tab_placement 8"},
-		{N_("Right Top"),    "config:tab_placement 9"},
-		{N_("Right Center"), "config:tab_placement 10"},
-		{N_("Right Bottom"), "config:tab_placement 11"},
-	};
-
-	for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
-		struct wm_menu_item *item = menu_item_create(
-			WM_MENU_COMMAND, _(items[i].label));
-		if (item) {
-			item->command = strdup(items[i].cmd);
-			wl_list_insert(menu->items.prev, &item->link);
-		}
-	}
-
-	return menu;
-}
-
-/* --- The toolbar's and the slit's menus (Fluxbox's) --- */
-
 static void
 add_config_item(struct wm_menu *menu, const char *label, const char *cmd,
 	bool toggle, bool checked)
@@ -528,6 +467,77 @@ add_config_item(struct wm_menu *menu, const char *label, const char *cmd,
 	item->checked = checked;
 	wl_list_insert(menu->items.prev, &item->link);
 }
+
+/* A "config:KEY VALUE" item, one of its menu's choices */
+static void
+add_choice_item(struct wm_menu *menu, const char *label, const char *key,
+	int value, int current)
+{
+	struct wm_menu_item *item = menu_item_create(WM_MENU_COMMAND, label);
+	if (!item)
+		return;
+	char cmd[64];
+	snprintf(cmd, sizeof(cmd), "config:%s %d", key, value);
+	item->command = strdup(cmd);
+	item->toggle = item->choice = true;
+	item->checked = value == current;
+	wl_list_insert(menu->items.prev, &item->link);
+}
+
+static struct wm_menu *
+create_focus_submenu(struct wm_server *server)
+{
+	struct wm_menu *menu = menu_create(server, _("Focus Model"));
+	if (!menu)
+		return NULL;
+
+	static const char *const labels[] = {
+		N_("Click To Focus"),
+		N_("Sloppy Focus"),
+		N_("Strict Mouse Focus"),
+	};
+
+	/* In the order of their values */
+	struct wm_config *cfg = server->config;
+	for (int i = 0; i < (int)(sizeof(labels) / sizeof(labels[0])); i++)
+		add_choice_item(menu, _(labels[i]), "focus_policy", i,
+			cfg ? (int)cfg->focus_policy : -1);
+
+	return menu;
+}
+
+static struct wm_menu *
+create_tab_placement_submenu(struct wm_server *server)
+{
+	struct wm_menu *menu = menu_create(server, _("Tab Placement"));
+	if (!menu)
+		return NULL;
+
+	static const char *const labels[] = {
+		N_("Top Left"),
+		N_("Top Center"),
+		N_("Top Right"),
+		N_("Bottom Left"),
+		N_("Bottom Center"),
+		N_("Bottom Right"),
+		N_("Left Top"),
+		N_("Left Center"),
+		N_("Left Bottom"),
+		N_("Right Top"),
+		N_("Right Center"),
+		N_("Right Bottom"),
+	};
+
+	/* In the order of their values */
+	struct wm_config *cfg = server->config;
+	for (int i = 0; i < (int)(sizeof(labels) / sizeof(labels[0])); i++)
+		add_choice_item(menu, _(labels[i]), "tab_placement", i,
+			cfg ? (int)cfg->tab_placement : -1);
+
+	return menu;
+}
+
+/* --- The toolbar's and the slit's menus (Fluxbox's) --- */
 
 /* A submenu of "config:KEY N" choices, the current one checked */
 static struct wm_menu *
@@ -547,10 +557,7 @@ add_choice_submenu(struct wm_server *server, struct wm_menu *menu,
 				wl_list_insert(sub->items.prev, &blank->link);
 			continue;
 		}
-		char cmd[64];
-		snprintf(cmd, sizeof(cmd), "config:%s %d", key, values[i]);
-		add_config_item(sub, _(labels[i]), cmd, true,
-			values[i] == current);
+		add_choice_item(sub, _(labels[i]), key, values[i], current);
 	}
 	struct wm_menu_item *item = menu_item_create(WM_MENU_SUBMENU, title);
 	if (!item) {
@@ -1508,8 +1515,14 @@ execute_menu_item_now(struct wm_menu *menu, struct wm_menu_item *item,
 			/* Config submenu commands use "config:" prefix */
 			if (strncmp(command, "config:", 7) == 0) {
 				handle_config_command(server, command + 7);
-				/* Toggle the checked indicator */
-				item->checked = !item->checked;
+				/* Show it: turned on or off, or chosen in
+				 * place of the others */
+				struct wm_menu_item *other;
+				wl_list_for_each(other, &menu->items, link) {
+					if (item->choice && other->choice)
+						other->checked = false;
+				}
+				item->checked = item->choice || !item->checked;
 				break;
 			}
 			/*
