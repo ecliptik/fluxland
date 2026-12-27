@@ -468,6 +468,11 @@ enum wm_animation_type {
 struct wm_view;
 
 /* Config */
+enum wm_workspace_mode {
+	WM_WORKSPACE_GLOBAL,
+	WM_WORKSPACE_PER_OUTPUT,
+};
+
 struct wm_config {
 	bool max_disable_move;
 	bool max_disable_resize;
@@ -3869,18 +3874,33 @@ test_view_trees(void)
 	wm_view_toggle_fullscreen(v);
 	assert(*in == &test_ws_layers[WM_LAYER_BELOW]);
 
+	/* Sticky: in the current workspace's, whatever its own */
+	struct wm_workspace other = { .index = 1 };
 	v->sticky = true;
+	v->workspace = &other;
 	wm_view_rehome(v);
+	assert(*in == &test_ws_layers[WM_LAYER_BELOW]);
+	/* While they slide, out of them */
+	test_server.ws_transition = &other;
+	wm_view_rehome_sticky(&test_server);
 	assert(*in == &test_layers[WM_LAYER_BELOW]);
 	wm_view_set_layer(v, WM_LAYER_NORMAL);
 	assert(*in == &test_sticky);
 	wm_view_toggle_fullscreen(v);
 	assert(*in == &test_overlay);
+	test_server.ws_transition = NULL;
+	wm_view_rehome_sticky(&test_server);
+	assert(*in == &test_ws_fullscreen);
+	wm_view_toggle_fullscreen(v);
+	assert(*in == &test_ws_layers[WM_LAYER_NORMAL]);
+	v->workspace = &test_workspace;
+	wm_view_toggle_fullscreen(v);
 
 	v->docked = true;
 	v->sticky = false;
+	v->fullscreen = false;
 	wm_view_rehome(v);
-	assert(*in == &test_overlay);
+	assert(*in == &test_ws_fullscreen);
 
 	g_output_at_return = NULL;
 	wl_list_remove(&test_outputs[0].link);

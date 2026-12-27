@@ -60,15 +60,33 @@ modal_child(struct wm_view *view, int depth)
 	return NULL;
 }
 
+/*
+ * The workspace whose trees a window is in. A sticky one goes from workspace
+ * to workspace with the current one, to be stacked among its windows; it
+ * waits outside of them (NULL) while they slide. With a workspace for each
+ * output there is no one it is with: it stays outside too.
+ */
+static struct wm_workspace *
+home_workspace(struct wm_view *view)
+{
+	struct wm_server *server = view->server;
+	if (!view->sticky)
+		return view->workspace;
+	if (server->ws_transition || (server->config &&
+	    server->config->workspace_mode == WM_WORKSPACE_PER_OUTPUT))
+		return NULL;
+	return server->current_workspace;
+}
+
 /* Raise a view's node in its tree; a fullscreen one over everything else in
  * the overlay too */
 static void
 raise_node(struct wm_view *view)
 {
 	wlr_scene_node_raise_to_top(&view->scene_tree->node);
-	if (view->fullscreen && !view->sticky && view->workspace)
-		wlr_scene_node_raise_to_top(
-			&view->workspace->fullscreen_tree->node);
+	struct wm_workspace *ws = home_workspace(view);
+	if (view->fullscreen && ws)
+		wlr_scene_node_raise_to_top(&ws->fullscreen_tree->node);
 }
 
 static void
@@ -421,8 +439,7 @@ static struct wlr_scene_tree *
 home_tree(struct wm_view *view)
 {
 	struct wm_server *server = view->server;
-	/* A sticky one is shown whatever the workspace */
-	struct wm_workspace *ws = view->sticky ? NULL : view->workspace;
+	struct wm_workspace *ws = home_workspace(view);
 	if (view->fullscreen)
 		return ws ? ws->fullscreen_tree : server->layer_overlay;
 	if (ws)
@@ -443,6 +460,33 @@ wm_view_rehome(struct wm_view *view)
 		return;
 	wlr_scene_node_reparent(&view->scene_tree->node, home);
 	raise_node(view);
+}
+
+void
+wm_view_rehome_sticky(struct wm_server *server)
+{
+	struct wm_view *view;
+	bool any = false;
+	wl_list_for_each(view, &server->views, link) {
+		if (view->sticky && !view->docked) {
+			wm_view_rehome(view);
+			any = true;
+		}
+	}
+	if (!any)
+		return;
+	/* The list has the stacking order: from the bottom up, each over
+	 * the ones before */
+	for (struct wl_list *pos = server->views.prev; pos != &server->views;
+	     pos = pos->prev) {
+		view = wl_container_of(pos, view, link);
+		if (view->docked || (!view->sticky &&
+		    view->workspace != server->current_workspace))
+			continue;
+		wlr_scene_node_raise_to_top(&view->scene_tree->node);
+		if (view->sticky)
+			wm_xwayland_view_raised(view);
+	}
 }
 
 void

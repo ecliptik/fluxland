@@ -279,8 +279,10 @@ ws_transition_finish(struct wm_ws_transition *trans)
 	workspace_set_x(trans->old_ws, 0);
 
 	wl_event_source_remove(trans->timer);
-	trans->server->ws_transition = NULL;
+	struct wm_server *server = trans->server;
+	server->ws_transition = NULL;
 	free(trans);
+	wm_view_rehome_sticky(server);
 }
 
 static int
@@ -443,6 +445,7 @@ wm_workspace_switch(struct wm_server *server, int index)
 			wm_workspace_set_shown(old, false);
 			wm_workspace_set_shown(target, true);
 		}
+		wm_view_rehome_sticky(server);
 
 		wlr_log(WLR_DEBUG, "workspace switch: %s -> %s",
 			old->name, target->name);
@@ -814,6 +817,7 @@ wm_workspace_mode_changed(struct wm_server *server)
 	struct wm_output *output;
 	wl_list_for_each(output, &server->outputs, link)
 		output->active_workspace = server->current_workspace;
+	wm_view_rehome_sticky(server);
 	if (per_output) {
 		update_views_per_output(server);
 	} else {

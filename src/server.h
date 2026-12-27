@@ -278,7 +278,8 @@ struct wm_server {
 	struct wm_workspace *current_workspace;
 	int former_workspace;  /* index switched away from, or -1 */
 	int workspace_count;
-	struct wlr_scene_tree *sticky_tree; /* always-visible views */
+	/* Sticky views when they are in no workspace's (home_workspace()) */
+	struct wlr_scene_tree *sticky_tree;
 	struct wm_ws_transition *ws_transition; /* active slide/fade, or NULL */
 
 	/* Input devices */

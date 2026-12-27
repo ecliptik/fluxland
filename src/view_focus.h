@@ -19,6 +19,10 @@ void deiconify_view(struct wm_view *view);
  * sticky, its layer and its workspace. On top there, if it was elsewhere. */
 void wm_view_rehome(struct wm_view *view);
 
+/* The current workspace changed: the sticky views go to its trees, where the
+ * stacking order has them */
+void wm_view_rehome_sticky(struct wm_server *server);
+
 /* Look up the scene tree for a given layer. */
 struct wlr_scene_tree *get_layer_tree(struct wm_server *server,
 	enum wm_view_layer layer);

@@ -393,6 +393,8 @@ wm_view_rehome(struct wm_view *view)
 		view->workspace->layer_trees[view->layer]);
 }
 
+static void wm_view_rehome_sticky(struct wm_server *server) { (void)server; }
+
 static struct wlr_scene_tree *
 get_layer_tree(struct wm_server *server, enum wm_view_layer layer)
 {
