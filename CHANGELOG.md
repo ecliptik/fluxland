@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A key or mouse binding that reads the keys file again (`Reconfigure`,
   `BindKey`...) no longer uses the freed binding, which could crash,
   mostly in a macro or on the wheel.
+- Removing the last workspace while the screen still slides to or from it
+  no longer crashes.
 
 ## [2.0.1] - 2026-12-26
 

@@ -624,6 +624,8 @@ wm_workspace_remove_last(struct wm_server *server)
 		update_views_per_output(server);
 	}
 
+	/* A slide from or to it would go on with a freed workspace */
+	ws_transition_cancel(server);
 	workspace_destroy(last);
 	server->workspace_count--;
 	wm_toolbar_update_workspace(server->toolbar);

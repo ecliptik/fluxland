@@ -1507,6 +1507,26 @@ test_workspace_remove_last_when_current(void)
 	printf("  PASS: workspace_remove_last_when_current\n");
 }
 
+/* Removing the workspace a slide goes to or comes from ends the slide */
+static void
+test_workspace_remove_last_ends_slide(void)
+{
+	init_test_server(4, WM_WORKSPACE_GLOBAL);
+	test_config.workspace_transition = WM_TRANSITION_SLIDE;
+	test_config.workspace_transition_duration_ms = 300;
+
+	wm_workspace_switch(&test_server, 3);
+	assert(test_server.ws_transition);
+	wm_workspace_remove_last(&test_server);
+	assert(!test_server.ws_transition);
+	assert(test_server.current_workspace->index == 2);
+	assert(test_server.current_workspace->tree->node.enabled);
+
+	test_config.workspace_transition = WM_TRANSITION_NONE;
+	cleanup_test_server();
+	printf("  PASS: workspace_remove_last_ends_slide\n");
+}
+
 /* Removing a workspace in the middle: its windows join the previous one,
  * later workspaces (windows and names) move down a place */
 static void
@@ -1984,6 +2004,7 @@ main(void)
 	test_workspace_remove_last_refuses_single();
 	test_workspace_remove_last_moves_views();
 	test_workspace_remove_last_when_current();
+	test_workspace_remove_last_ends_slide();
 	test_workspace_remove_middle();
 
 	/* switch with views */
