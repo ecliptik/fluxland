@@ -2074,14 +2074,12 @@ wm_toolbar_handle_button(struct wm_toolbar *toolbar,
 							(int)lx, (int)ly);
 					} else if (button != 272) {
 						/* nothing */
-					} else if (!view->scene_tree->node.enabled) {
-						deiconify_view(view);
 					} else if (view ==
-						   toolbar->server->focused_view) {
+						   toolbar->server->focused_view &&
+						   view->scene_tree->node.enabled) {
 						wm_view_minimize(view);
 					} else {
-						wm_focus_view(view, NULL);
-						wm_view_raise(view);
+						wm_view_present(view);
 					}
 					return true;
 				}

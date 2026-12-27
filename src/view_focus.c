@@ -334,36 +334,44 @@ wm_focus_fallback(struct wm_server *server, struct wm_view *except)
 		wm_unfocus_current(server);
 }
 
+/* A window that is on the screen now, and takes the focus */
+static bool
+can_focus_here(struct wm_view *view)
+{
+	return view->mapped && !view->docked && !view->focus_hidden &&
+		!view->minimized && view->scene_tree->node.enabled &&
+		(view->sticky || view->workspace ==
+			wm_workspace_get_active(view->server));
+}
+
 void
 wm_focus_next_view(struct wm_server *server)
 {
-	if (wl_list_length(&server->views) < 2) {
-		return;
-	}
-
 	/* The last entry in the list is the bottom of the stack */
-	struct wm_view *next = wl_container_of(
-		server->views.prev, next, link);
-	wm_focus_view(next, wm_view_surface(next));
+	struct wm_view *view, *next = NULL;
+	wl_list_for_each(view, &server->views, link) {
+		if (view != server->focused_view && can_focus_here(view))
+			next = view;
+	}
+	if (next)
+		wm_focus_view(next, wm_view_surface(next));
 }
 
 void
 wm_focus_prev_view(struct wm_server *server)
 {
-	if (wl_list_length(&server->views) < 2) {
-		return;
+	/* The current view is at the front: the one under it */
+	struct wm_view *view, *prev = NULL;
+	int n = 0;
+	wl_list_for_each(view, &server->views, link) {
+		if (!can_focus_here(view))
+			continue;
+		prev = view;
+		if (++n == 2)
+			break;
 	}
-
-	/* The current top view is at the front. Focus the second view
-	 * (one position down) by moving the bottom view to the top. */
-	struct wm_view *current = wl_container_of(
-		server->views.next, current, link);
-	struct wm_view *second = wl_container_of(
-		current->link.next, second, link);
-	if (&second->link == &server->views) {
-		return; /* only one view */
-	}
-	wm_focus_view(second, wm_view_surface(second));
+	if (prev && prev != server->focused_view)
+		wm_focus_view(prev, wm_view_surface(prev));
 }
 
 void

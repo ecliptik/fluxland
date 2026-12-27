@@ -625,6 +625,12 @@ wm_view_unminimize(struct wm_view *view)
 /* view.c backend accessors (xdg-only stand-ins) */
 #define VIEW_STUB_CLOSE
 #define VIEW_STUB_SURFACE
+static void
+wm_view_present(struct wm_view *view)
+{
+	wm_focus_view(view, NULL);
+}
+
 #include "view_backend_stubs.c"
 
 #include "foreign_toplevel.c"

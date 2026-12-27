@@ -237,8 +237,7 @@ wm_focus_nav_activate(struct wm_server *server)
 		if (toolbar->ib_count > 0 && toolbar->ib_entries) {
 			struct wm_view *view = toolbar->ib_entries[0].view;
 			if (view) {
-				wm_focus_view(view,
-					wm_view_surface(view));
+				wm_view_present(view);
 				/* Return to window zone */
 				wm_focus_nav_return_to_windows(server);
 			}

@@ -850,9 +850,9 @@ wm_view_minimize(struct wm_view *view)
 }
 
 static void
-deiconify_view(struct wm_view *view)
+wm_view_present(struct wm_view *view)
 {
-	(void)view;
+	wm_focus_view(view, NULL);
 }
 
 /* --- Window lists (client_pattern.c): the iconbar modes' terms --- */

@@ -75,6 +75,7 @@ void wm_focus_next_view(struct wm_server *s)
 	{ (void)s; stub_focus_next_count++; }
 void wm_focus_prev_view(struct wm_server *s)
 	{ (void)s; stub_focus_prev_count++; }
+void wm_view_present(struct wm_view *v) { wm_focus_view(v, NULL); }
 void wm_focus_view(struct wm_view *v, struct wlr_surface *s)
 	{ (void)v; (void)s; stub_focus_view_count++; }
 

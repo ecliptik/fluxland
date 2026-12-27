@@ -2909,6 +2909,30 @@ test_focus_prev_view_two_views(void)
 	printf("  PASS: focus_prev_view_two_views\n");
 }
 
+/* Those that can't be seen are passed over */
+static void
+test_focus_next_prev_skip_hidden(void)
+{
+	init_test_server();
+	setup_mock_view(0, &test_workspace);
+	setup_mock_view(1, &test_workspace);
+	setup_mock_view(2, &test_workspace);
+	setup_mock_view(3, &test_workspace);
+	test_server.focused_view = &test_views[0];
+
+	test_views[1].minimized = true;
+	test_views[1].scene_tree->node.enabled = false;
+	test_views[3].workspace = NULL;
+	wm_focus_next_view(&test_server);
+	assert(test_server.focused_view == &test_views[2]);
+	wm_focus_prev_view(&test_server);
+	assert(test_server.focused_view == &test_views[0]);
+
+	for (int i = 0; i < 4; i++)
+		wl_list_remove(&test_views[i].link);
+	printf("  PASS: focus_next_prev_skip_hidden\n");
+}
+
 static void
 test_focus_prev_view_empty(void)
 {
@@ -6088,6 +6112,7 @@ main(void)
 	test_focus_next_view_single_noop();
 	test_focus_next_view_empty_noop();
 	test_focus_prev_view_two_views();
+	test_focus_next_prev_skip_hidden();
 	test_focus_prev_view_empty();
 
 	/* focus view / unfocus */
