@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- X11 windows that ask to stay above or below the others
+  (`_NET_WM_STATE_ABOVE`, `_NET_WM_STATE_BELOW`) or to be left out of the
+  iconbar (`_NET_WM_STATE_SKIP_TASKBAR`) get it, as in Fluxbox: the requests
+  were ignored. Settings of the apps file still win when the window opens
+
 ## [2.0.3] - 2026-12-27
 
 ### Added

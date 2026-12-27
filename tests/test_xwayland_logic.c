@@ -334,6 +334,7 @@ struct wlr_xwayland_surface {
 	uint16_t width, height;
 	uint32_t decorations;
 	bool maximized_vert, maximized_horz, fullscreen;
+	bool skip_taskbar, above, below;
 	struct wlr_surface *surface;
 	void *data;
 	/* test knobs */
@@ -350,6 +351,9 @@ struct wlr_xwayland_surface {
 		struct wl_signal request_fullscreen;
 		struct wl_signal request_minimize;
 		struct wl_signal request_activate;
+		struct wl_signal request_skip_taskbar;
+		struct wl_signal request_above;
+		struct wl_signal request_below;
 		struct wl_signal set_title;
 		struct wl_signal set_class;
 		struct wl_signal set_role;
@@ -958,6 +962,12 @@ void wm_focus_view(struct wm_view *view, struct wlr_surface *surface);
 void wm_toolbar_update_iconbar(struct wm_toolbar *toolbar);
 
 void
+wm_view_set_layer(struct wm_view *view, enum wm_view_layer layer)
+{
+	view->layer = layer;
+}
+
+void
 wm_view_set_urgent(struct wm_view *view, bool urgent)
 {
 	view->urgent = urgent;
@@ -1152,6 +1162,9 @@ fake_init(struct fake_x11 *f, bool override_redirect)
 	wl_signal_init(&f->xs.events.request_fullscreen);
 	wl_signal_init(&f->xs.events.request_minimize);
 	wl_signal_init(&f->xs.events.request_activate);
+	wl_signal_init(&f->xs.events.request_skip_taskbar);
+	wl_signal_init(&f->xs.events.request_above);
+	wl_signal_init(&f->xs.events.request_below);
 	wl_signal_init(&f->xs.events.set_title);
 	wl_signal_init(&f->xs.events.set_class);
 	wl_signal_init(&f->xs.events.set_role);
@@ -1753,6 +1766,63 @@ test_requests(void)
 	printf("  PASS: requests\n");
 }
 
+/* _NET_WM_STATE_ABOVE, _BELOW and _SKIP_TASKBAR, as Fluxbox takes them */
+static void
+test_layer_and_taskbar_states(void)
+{
+	/* Set before the window is mapped */
+	reset();
+	struct fake_x11 f;
+	fake_init(&f, false);
+	fake_create(&f);
+	f.xs.above = f.xs.skip_taskbar = true;
+	wl_signal_emit(&f.xs.events.request_above, NULL);
+	wl_signal_emit(&f.xs.events.request_skip_taskbar, NULL);
+	fake_map(&f);
+	struct wm_view *v = view_of(&f);
+	assert(v->layer == WM_LAYER_ABOVE);
+	assert(v->icon_hidden);
+	assert(!v->focus_hidden);	/* only out of the iconbar */
+
+	/* Taken back while it is shown */
+	int iconbar = g_iconbar_count;
+	f.xs.above = f.xs.skip_taskbar = false;
+	wl_signal_emit(&f.xs.events.request_above, NULL);
+	wl_signal_emit(&f.xs.events.request_skip_taskbar, NULL);
+	assert(v->layer == WM_LAYER_NORMAL);
+	assert(!v->icon_hidden);
+	assert(g_iconbar_count == iconbar + 1);
+
+	/* Asked for while it is shown */
+	f.xs.above = f.xs.skip_taskbar = true;
+	wl_signal_emit(&f.xs.events.request_above, NULL);
+	wl_signal_emit(&f.xs.events.request_skip_taskbar, NULL);
+	assert(v->layer == WM_LAYER_ABOVE);
+	assert(v->icon_hidden);
+	assert(g_iconbar_count == iconbar + 2);
+
+	f.xs.above = false;
+	f.xs.below = true;
+	wl_signal_emit(&f.xs.events.request_above, NULL);
+	wl_signal_emit(&f.xs.events.request_below, NULL);
+	assert(v->layer == WM_LAYER_BELOW);
+
+	fake_unmap(&f);
+	fake_destroy(&f);
+
+	/* Below from the start; a window that asks for nothing is untouched */
+	reset();
+	fake_init(&f, false);
+	fake_create(&f);
+	f.xs.below = true;
+	fake_map(&f);
+	assert(view_of(&f)->layer == WM_LAYER_BELOW);
+	assert(!view_of(&f)->icon_hidden);
+	fake_unmap(&f);
+	fake_destroy(&f);
+	printf("  PASS: layer_and_taskbar_states\n");
+}
+
 static void
 test_activate_focus_stealing(void)
 {
@@ -2231,6 +2301,7 @@ main(void)
 	test_configure_before_map();
 	test_configure_mapped();
 	test_requests();
+	test_layer_and_taskbar_states();
 	test_activate_focus_stealing();
 	test_urgency_hint();
 	test_property_changes();

@@ -71,6 +71,9 @@ struct wm_xwayland_view {
 	struct wl_listener request_fullscreen;
 	struct wl_listener request_minimize;
 	struct wl_listener request_activate;
+	struct wl_listener request_skip_taskbar;
+	struct wl_listener request_above;
+	struct wl_listener request_below;
 	struct wl_listener set_title;
 	struct wl_listener set_class;
 	struct wl_listener set_role;
@@ -545,6 +548,14 @@ read_motif_buttons(struct wm_view *view)
 	free(reply);
 }
 
+/* The layer _NET_WM_STATE_ABOVE and _BELOW ask for, as in Fluxbox */
+static enum wm_view_layer
+state_layer(const struct wlr_xwayland_surface *xs)
+{
+	return xs->above ? WM_LAYER_ABOVE :
+		xs->below ? WM_LAYER_BELOW : WM_LAYER_NORMAL;
+}
+
 static void
 handle_map(struct wl_listener *listener, void *data)
 {
@@ -601,6 +612,11 @@ handle_map(struct wl_listener *listener, void *data)
 		view->layer = WM_LAYER_DESKTOP;
 		view->sticky = true;
 	}
+	/* States asked for before mapping; the apps file has the last word */
+	if (xs->skip_taskbar)
+		view->icon_hidden = true;
+	if (xs->above || xs->below)
+		wm_view_set_layer(view, state_layer(xs));
 
 	/* The client area goes inside the decoration frame */
 	xview->surface_tree = wm_xshape_show(xview->shape, view->scene_tree);
@@ -735,6 +751,9 @@ destroy_managed(struct wm_xwayland_view *xview)
 	wl_list_remove(&xview->request_fullscreen.link);
 	wl_list_remove(&xview->request_minimize.link);
 	wl_list_remove(&xview->request_activate.link);
+	wl_list_remove(&xview->request_skip_taskbar.link);
+	wl_list_remove(&xview->request_above.link);
+	wl_list_remove(&xview->request_below.link);
 	wl_list_remove(&xview->set_title.link);
 	wl_list_remove(&xview->set_class.link);
 	wl_list_remove(&xview->set_role.link);
@@ -904,6 +923,41 @@ handle_request_activate(struct wl_listener *listener, void *data)
 	if (wm_activation_token_consume(server, view->xsurface->startup_id))
 		allowed = true;
 	wm_view_request_activate(view, allowed);
+}
+
+static void
+handle_request_skip_taskbar(struct wl_listener *listener, void *data)
+{
+	struct wm_xwayland_view *xview =
+		wl_container_of(listener, xview, request_skip_taskbar);
+	struct wm_view *view = &xview->view;
+
+	if (!view->mapped)
+		return; /* applied at map from xs->skip_taskbar */
+	view->icon_hidden = view->xsurface->skip_taskbar;
+	wm_toolbar_update_iconbar(view->server->toolbar);
+}
+
+static void
+handle_request_above(struct wl_listener *listener, void *data)
+{
+	struct wm_xwayland_view *xview =
+		wl_container_of(listener, xview, request_above);
+	struct wm_view *view = &xview->view;
+
+	if (view->mapped) /* else applied at map from xs->above */
+		wm_view_set_layer(view, state_layer(view->xsurface));
+}
+
+static void
+handle_request_below(struct wl_listener *listener, void *data)
+{
+	struct wm_xwayland_view *xview =
+		wl_container_of(listener, xview, request_below);
+	struct wm_view *view = &xview->view;
+
+	if (view->mapped) /* else applied at map from xs->below */
+		wm_view_set_layer(view, state_layer(view->xsurface));
 }
 
 static void
@@ -1090,6 +1144,13 @@ create_managed(struct wm_server *server,
 	xview->request_activate.notify = handle_request_activate;
 	wl_signal_add(&xsurface->events.request_activate,
 		&xview->request_activate);
+	xview->request_skip_taskbar.notify = handle_request_skip_taskbar;
+	wl_signal_add(&xsurface->events.request_skip_taskbar,
+		&xview->request_skip_taskbar);
+	xview->request_above.notify = handle_request_above;
+	wl_signal_add(&xsurface->events.request_above, &xview->request_above);
+	xview->request_below.notify = handle_request_below;
+	wl_signal_add(&xsurface->events.request_below, &xview->request_below);
 	xview->set_title.notify = handle_set_title;
 	wl_signal_add(&xsurface->events.set_title, &xview->set_title);
 	xview->set_class.notify = handle_set_class;
