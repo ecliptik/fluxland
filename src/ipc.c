@@ -40,6 +40,18 @@ ipc_client_destroy(struct wm_ipc_client *client)
 	free(client);
 }
 
+/*
+ * Drop a client that can't be written to. Its commands may be what is
+ * running (they broadcast events), so only its event source frees it: the
+ * shutdown makes that fire.
+ */
+static void
+ipc_client_drop(struct wm_ipc_client *client)
+{
+	client->subscribed_events = 0;
+	shutdown(client->fd, SHUT_RDWR);
+}
+
 static bool
 ipc_send(int fd, const char *data, size_t len)
 {
@@ -470,15 +482,10 @@ wm_ipc_broadcast_event(struct wm_ipc_server *ipc,
 	wl_list_for_each_safe(client, tmp, &ipc->clients, link) {
 		if (client->subscribed_events & event) {
 			size_t len = strlen(json_event);
-			if (!ipc_send(client->fd, json_event, len)) {
-				ipc_client_destroy(client);
-				continue;
-			}
-			if (len == 0 || json_event[len - 1] != '\n') {
-				if (!ipc_send(client->fd, "\n", 1)) {
-					ipc_client_destroy(client);
-				}
-			}
+			if (!ipc_send(client->fd, json_event, len) ||
+			    ((len == 0 || json_event[len - 1] != '\n') &&
+			     !ipc_send(client->fd, "\n", 1)))
+				ipc_client_drop(client);
 		}
 	}
 }

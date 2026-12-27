@@ -1713,9 +1713,10 @@ remove_runtime_dir(const char *dir)
 	rmdir(dir);
 }
 
-/* Test 37: broadcast destroys client when ipc_send fails */
+/* Test 37: broadcast drops a client that can't be written to, but leaves
+ * freeing it to its event source: a command of its may be running */
 static void
-test_broadcast_destroys_client_on_send_failure(void)
+test_broadcast_drops_client_on_send_failure(void)
 {
 	reset_globals();
 
@@ -1726,7 +1727,6 @@ test_broadcast_destroys_client_on_send_failure(void)
 
 	/*
 	 * Create a client with a bad fd (-1) so ipc_send fails.
-	 * The broadcast should destroy the client.
 	 */
 	struct wm_ipc_client *client = calloc(1, sizeof(*client));
 	assert(client != NULL);
@@ -1748,11 +1748,13 @@ test_broadcast_destroys_client_on_send_failure(void)
 	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WORKSPACE,
 		"{\"event\":\"workspace\"}");
 
-	/* Client should have been destroyed by broadcast due to send failure */
+	assert(ipc.client_count == 1);
+	assert(client->subscribed_events == 0);
+	handle_client_readable(-1, WL_EVENT_HANGUP, client);
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
 
-	printf("  PASS: test_broadcast_destroys_client_on_send_failure\n");
+	printf("  PASS: test_broadcast_drops_client_on_send_failure\n");
 }
 
 /* Test 38: wm_ipc_destroy with event_source set */
@@ -2005,7 +2007,7 @@ main(void)
 	test_init_replaces_stale_socket();
 	test_init_keeps_non_socket();
 	test_destroy_keeps_replaced_socket();
-	test_broadcast_destroys_client_on_send_failure();
+	test_broadcast_drops_client_on_send_failure();
 	test_ipc_destroy_with_event_source();
 	test_handle_client_readable_cap_clamp();
 	test_ipc_send_zero_length();

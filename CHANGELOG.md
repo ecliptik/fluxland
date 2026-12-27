@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mostly in a macro or on the wheel.
 - Removing the last workspace while the screen still slides to or from it
   no longer crashes.
+- An IPC client that subscribes to events and stops reading while its own
+  commands run no longer crashes the compositor.
 
 ## [2.0.1] - 2026-12-26
 
