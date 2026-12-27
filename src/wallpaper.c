@@ -17,6 +17,9 @@
 #include <drm_fourcc.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <sys/stat.h>
 #include <dirent.h>
 #include <string.h>
@@ -49,6 +52,7 @@ struct wm_wp_image {
 struct wm_wallpaper {
 	struct wm_server *server;
 	struct wl_list images; /* wm_wp_image.link */
+	bool drawn; /* some image was, by the last (re)load */
 	struct wlr_scene_tree *tree; /* child of layer_background */
 	struct wm_wp_entry *entries;
 	int entry_count;
@@ -561,6 +565,7 @@ get_wallpaper(struct wm_wallpaper *wp, int i, bool style_bg,
 	image->buffer = render_wallpaper(wp->server, i, style_bg, width,
 		height);
 	wl_list_insert(&wp->images, &image->link);
+	wp->drawn = true;
 	return image->buffer;
 }
 
@@ -696,12 +701,28 @@ create_wallpaper(struct wm_server *server, struct wm_wallpaper *old)
 	return wp;
 }
 
+/*
+ * Loading and scaling an image takes several times its size.  Once blocks
+ * that large have been freed, glibc takes the next ones from the heap and
+ * keeps them when they are freed too: give them back.
+ */
+static void
+return_memory(void)
+{
+#ifdef __GLIBC__
+	malloc_trim(0);
+#endif
+}
+
 /* --- Public API --- */
 
 struct wm_wallpaper *
 wm_wallpaper_create(struct wm_server *server)
 {
-	return create_wallpaper(server, NULL);
+	struct wm_wallpaper *wp = create_wallpaper(server, NULL);
+	if (wp && wp->drawn)
+		return_memory();
+	return wp;
 }
 
 void
@@ -770,4 +791,7 @@ wm_wallpaper_reload(struct wm_wallpaper *wp)
 		server->wallpaper = NULL;
 	}
 	wm_pseudo_update_all(server);
+	/* (The old images are gone only now, that no window shows them) */
+	if (!new_wp || new_wp->drawn)
+		return_memory();
 }

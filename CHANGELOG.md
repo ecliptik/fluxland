@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `session.input.*.horizontalScroll: false` ignores a device's sideways
   scrolling, for all devices, touchpads, other pointers or one device
 
+### Changed
+- Workspaces with the same wallpaper share its image, rather than each having
+  a copy (8 MB each at 1920x1080), and the memory used to load it is given
+  back to the system
+- `Reconfigure`, a style change or a monitor plugged in draw again only the
+  wallpapers that changed, and starting up draws them once, not three times
+
 ### Fixed
 - Alt+Tab from a Fluxbox configuration did nothing: `NextWindow` and the
   other window list commands refused the `!! FBCV13 !!` that
