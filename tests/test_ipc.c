@@ -1449,6 +1449,22 @@ test_json_get_string_edges(void)
 		"command");
 	assert(v && strcmp(v, "a\"b") == 0);
 	free(v);
+
+	static const struct { const char *json, *want; } uni[] = {
+		{ "{\"k\":\"a\\u00e7\\u00E3o\"}", "a\xc3\xa7\xc3\xa3o" },
+		{ "{\"k\":\"\\u20ac.\"}", "\xe2\x82\xac." },
+		{ "{\"k\":\"\\ud83d\\ude00!\"}", "\xf0\x9f\x98\x80!" },
+		{ "{\"k\":\"\\ud83dx\"}", "\xef\xbf\xbdx" },
+		{ "{\"k\":\"\\ud83d\\u0041\"}", "\xef\xbf\xbd" "A" },
+		{ "{\"k\":\"\\u0000\"}", "\xef\xbf\xbd" },
+		{ "{\"k\":\"\\u12\"}", "u12" },
+		{ "{\"k\":\"\\ud83d\\u12\"}", "\xef\xbf\xbdu12" },
+	};
+	for (size_t i = 0; i < sizeof(uni) / sizeof(uni[0]); i++) {
+		v = wm_ipc_json_get_string(uni[i].json, "k");
+		assert(v && strcmp(v, uni[i].want) == 0);
+		free(v);
+	}
 	printf("  PASS: test_json_get_string_edges\n");
 }
 

@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Of IPC events that come in quick succession (focus, titles, workspace),
   the last one is now always sent, slightly later. It was the one lost, so
   a bar could go on showing the wrong window or workspace.
+- `\u` escapes in IPC requests are decoded: with JSON libraries that write
+  accented letters that way, `ação` became `au00e7u00e3o`.
 
 ## [2.0.1] - 2026-12-26
 
