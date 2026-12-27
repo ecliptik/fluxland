@@ -491,7 +491,8 @@ import_lastwallpaper(struct import *im)
 	put(im, "lastwallpaper", path, buf, 0644, "converted");
 }
 
-/* A directory (styles, backgrounds, pixmaps) copied as it is */
+/* A directory (styles, backgrounds, pixmaps, scripts) copied as it is,
+ * programs still executable */
 static void
 copy_tree(struct import *im, const char *from, const char *to,
 	const char *name)
@@ -518,10 +519,17 @@ copy_tree(struct import *im, const char *from, const char *to,
 			im->skipped++;
 			continue;
 		}
+		struct stat st;
+		mode_t mode = 0644;
+		if (stat(a, &st) == 0)
+			mode |= st.st_mode & 0111;
 		int in = open(a, O_RDONLY | O_CLOEXEC);
 		int out = open(b, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW |
-			O_CLOEXEC, 0644);
+			O_CLOEXEC, mode);
 		bool ok = in >= 0 && out >= 0;
+		/* One that was there (--force) keeps its mode otherwise */
+		if (ok)
+			ok = fchmod(out, mode) == 0;
 		char buf[65536];
 		ssize_t n;
 		while (ok && (n = read(in, buf, sizeof(buf))) > 0)
@@ -611,8 +619,10 @@ wm_import_fluxbox(const char *src, const char *dst, bool force, FILE *out)
 		import_text(&im, files[i]);
 	import_startup(&im);
 	import_lastwallpaper(&im);
+	/* The ones there are; scripts/ is where people keep the programs
+	 * their keys run, whose paths now point here */
 	static const char *const dirs[] = { "styles", "backgrounds",
-		"pixmaps" };
+		"pixmaps", "scripts" };
 	for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
 		char a[PATH_MAX + 16], b[PATH_MAX + 16];
 		snprintf(a, sizeof(a), "%s/%s", im.src, dirs[i]);

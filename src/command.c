@@ -557,6 +557,45 @@ wm_command_contains(const struct wm_command *cmd, enum wm_action action)
 		wm_command_contains(cmd->else_cmd, action);
 }
 
+const char *
+wm_command_bad_window_list(const struct wm_command *cmd)
+{
+	if (!cmd)
+		return NULL;
+
+	const char *list = NULL;
+	switch (cmd->action) {
+	case WM_ACTION_NEXT_WINDOW:
+	case WM_ACTION_PREV_WINDOW:
+	case WM_ACTION_NEXT_GROUP:
+	case WM_ACTION_PREV_GROUP:
+	case WM_ACTION_ATTACH:
+		list = cmd->argument;
+		break;
+	case WM_ACTION_GOTO_WINDOW:
+		/* After the number */
+		list = cmd->argument ? strpbrk(cmd->argument, "({") : NULL;
+		break;
+	default:
+		break;
+	}
+	if (list) {
+		struct wm_window_list_spec spec;
+		bool ok = wm_window_list_parse(list, &spec);
+		wm_window_list_finish(&spec);
+		if (!ok)
+			return list;
+	}
+
+	for (int i = 0; i < cmd->child_count; i++) {
+		const char *bad = wm_command_bad_window_list(cmd->children[i]);
+		if (bad)
+			return bad;
+	}
+	const char *bad = wm_command_bad_window_list(cmd->then_cmd);
+	return bad ? bad : wm_command_bad_window_list(cmd->else_cmd);
+}
+
 /* --- Delay (debounced, like Fluxbox's DelayedCmd) --- */
 
 struct pending_delay {

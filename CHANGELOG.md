@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `session.input.*.horizontalScroll: false` ignores a device's sideways
   scrolling, for all devices, touchpads, other pointers or one device
 
+### Fixed
+- Alt+Tab from a Fluxbox configuration did nothing: `NextWindow` and the
+  other window list commands refused the `!! FBCV13 !!` that
+  fluxbox-update_configs leaves after them
+- `--check-config` reports a window list a key binding can't use
+- `--import-fluxbox` copies the `scripts` directory, if there is one: the
+  keys that run its programs were pointed at a copy that wasn't made.
+  Programs in the directories it copies stay executable
+
 ## [2.0.1] - 2026-12-26
 
 ### Added

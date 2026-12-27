@@ -29,8 +29,8 @@ This makes `~/.config/fluxland` from your Fluxbox directory and prints
 every change it makes:
 
 - `init`, `keys`, `apps`, `menu`, `windowmenu`, `overlay`, `slitlist`,
-  and the `styles`, `backgrounds` and `pixmaps` directories are copied,
-  with paths into `~/.fluxbox` pointed at the new place.
+  and the `styles`, `backgrounds`, `pixmaps` and (if you have one)
+  `scripts` directories are copied, with paths into `~/.fluxbox` pointed at the new place.
 - A Fluxbox style that isn't installed any more points at fluxland's
   copy of it (fluxland ships the Fluxbox styles).
 - The `startup` script loses its `exec fluxbox` (fluxland runs it once

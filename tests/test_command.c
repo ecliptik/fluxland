@@ -352,6 +352,18 @@ test_window_list_parse(void)
 	assert(spec.pattern && spec.pattern->terms[0].prop == WM_PROP_NAME);
 	wm_window_list_finish(&spec);
 	assert(!wm_window_list_parse("(", &spec));
+
+	/* What fluxbox-update_configs leaves behind, and only that */
+	assert(wm_window_list_parse(
+		"{groups} (workspace=[current])  !! FBCV13 !!", &spec));
+	assert(spec.groups && spec.pattern && spec.pattern->term_count == 1);
+	wm_window_list_finish(&spec);
+	assert(wm_window_list_parse("{static} !! FBCV13 !!", &spec));
+	assert(spec.static_order && !spec.pattern);
+	wm_window_list_finish(&spec);
+	assert(!wm_window_list_parse("(name=x) junk", &spec));
+	assert(!spec.pattern);
+	assert(!wm_window_list_parse("(name=x) !! FBCV13 !! junk", &spec));
 	printf("  PASS: window_list_parse\n");
 }
 

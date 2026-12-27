@@ -88,6 +88,14 @@ void wm_condition_destroy(struct wm_condition *cond);
 bool wm_condition_evaluate(struct wm_server *server,
 	struct wm_condition *cond, struct wm_view *view);
 
+/*
+ * The window lists in the command and the ones nested in it can be read
+ * (NextWindow {groups} (workspace=[current])...). They are only parsed
+ * when the command runs; this finds a bad one before. Returns the first
+ * bad one's text, or NULL.
+ */
+const char *wm_command_bad_window_list(const struct wm_command *cmd);
+
 /* True if the command or any nested command is the given action. */
 bool wm_command_contains(const struct wm_command *cmd,
 	enum wm_action action);

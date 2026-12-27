@@ -509,6 +509,35 @@ test_unknown_action(void)
 	printf("  PASS: test_unknown_action\n");
 }
 
+/* Window lists are only parsed when the command runs: a bad one must be
+ * found here, not when Alt+Tab does nothing */
+static void
+test_bad_window_list(void)
+{
+	write_file(TEST_KEYS,
+		"Mod1 Tab :NextWindow {groups} (workspace=[current])  "
+		"!! FBCV13 !!\n"
+		"Mod4 1 :GoToWindow 1 (name=x)\n"
+		"Mod4 a :NextWindow (name=x) junk\n"
+		"Mod4 b :MacroCmd {Raise} {PrevWindow (name=x}\n"
+		"Mod4 c :GoToWindow 2 (name=x) junk\n"
+	);
+
+	struct config_result result;
+	config_result_init(&result);
+	validate_keys_file(TEST_KEYS, &result);
+
+	assert(result.count == 3);
+	for (int i = 0; i < result.count; i++) {
+		assert(result.errors[i].fatal &&
+			result.errors[i].line == i + 3 &&
+			strstr(result.errors[i].message, "window list"));
+	}
+
+	config_result_destroy(&result);
+	printf("  PASS: test_bad_window_list\n");
+}
+
 static void
 test_missing_action(void)
 {
@@ -1412,6 +1441,7 @@ main(void)
 	/* Keys file validation */
 	test_valid_keys_file();
 	test_unknown_action();
+	test_bad_window_list();
 	test_missing_action();
 	test_invalid_button_number();
 	test_fluxbox_keys_file();
