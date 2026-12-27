@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-27
+
 ### Added
 - `session.input.*.tapFingers` chooses which taps click on a clickpad: with
   `tap: true` and `tapFingers: 3`, a tap with three fingers pastes the
