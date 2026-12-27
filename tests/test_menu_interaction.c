@@ -911,10 +911,13 @@ wm_render_rounded_rect_path(cairo_t *cr, double x, double y,
 
 /* --- Stub cross-module functions --- */
 
+static char g_last_event[1024];
+
 static void wm_ipc_broadcast_event(struct wm_ipc *ipc, int type,
 	const char *msg)
 {
-	(void)ipc; (void)type; (void)msg;
+	(void)ipc; (void)type;
+	snprintf(g_last_event, sizeof(g_last_event), "%s", msg);
 }
 
 static void style_load(struct wm_style *style, const char *path);
@@ -981,6 +984,31 @@ wm_rules_toggle_remembered(struct wm_view *v, const char *p,
 	  return 0; }
 
 /* --- Stub util.h functions --- */
+
+/* As util.c's */
+static void
+wm_json_escape(char *dst, size_t dst_size, const char *src)
+{
+	if (!src) {
+		if (dst_size > 0)
+			dst[0] = '\0';
+		return;
+	}
+	size_t j = 0;
+	for (size_t i = 0; src[i] && j + 6 < dst_size; i++) {
+		unsigned char c = (unsigned char)src[i];
+		if (c == '"' || c == '\\') {
+			dst[j++] = '\\';
+			dst[j++] = c;
+		} else if (c < 0x20) {
+			/* Skip control characters */
+			continue;
+		} else {
+			dst[j++] = c;
+		}
+	}
+	dst[j] = '\0';
+}
 
 #include <errno.h>
 #include <fcntl.h>
@@ -2394,6 +2422,24 @@ test_click_semantics(void)
 
 	wm_menu_destroy(menu);
 	printf("  PASS: click_semantics\n");
+}
+
+/* A label goes in the selection event as valid JSON */
+static void
+test_selection_event_escapes_label(void)
+{
+	setup_server();
+	struct wm_menu *menu = menu_create(&test_server, "Test");
+	struct wm_menu_item *item = menu_item_create(WM_MENU_COMMAND,
+		"say \"hi\" \\o");
+	wl_list_insert(menu->items.prev, &item->link);
+	prepare_menu(menu, 100, 100);
+	menu->selected_index = -1;
+	wm_menu_handle_key_for(menu, XKB_KEY_Down);
+	assert(strstr(g_last_event,
+		"\"label\":\"say \\\"hi\\\" \\\\o\","));
+	wm_menu_destroy(menu);
+	printf("  PASS: selection_event_escapes_label\n");
 }
 
 /* An item run with Control held keeps its menu, unless it destroys it */
@@ -6442,6 +6488,7 @@ main(void)
 	test_button_activates_item();
 	test_click_semantics();
 	test_ctrl_click_destroys_menu();
+	test_selection_event_escapes_label();
 	test_button_outside_closes();
 	test_button_on_title();
 	test_button_toggle_submenu();

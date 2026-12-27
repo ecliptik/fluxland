@@ -1686,6 +1686,23 @@ search_timer_cb(void *data)
 	return 0;
 }
 
+/* Tell the item a key moved to, for accessibility */
+static void
+broadcast_selection(struct wm_menu *menu, const struct wm_menu_item *item)
+{
+	if (!menu->server || !item->label)
+		return;
+	char label[256], buf[512];
+	wm_json_escape(label, sizeof(label), item->label);
+	snprintf(buf, sizeof(buf),
+		"{\"event\":\"focus_changed\",\"data\":{"
+		"\"target\":\"menu\",\"label\":\"%s\","
+		"\"index\":%d,\"has_submenu\":%s}}",
+		label, menu->selected_index, item->submenu ? "true" : "false");
+	wm_ipc_broadcast_event(&menu->server->ipc,
+		WM_IPC_EVENT_FOCUS_CHANGED, buf);
+}
+
 static bool
 menu_type_ahead(struct wm_menu *menu, char ch)
 {
@@ -1829,19 +1846,7 @@ wm_menu_handle_key_for(struct wm_menu *root_menu, xkb_keysym_t sym)
 			if (item && item->type != WM_MENU_SEPARATOR) {
 				menu->selected_index = idx;
 				menu_update_render(menu);
-				/* Broadcast focus change for accessibility */
-				if (menu->server && item->label) {
-					char buf[512];
-					snprintf(buf, sizeof(buf),
-						"{\"event\":\"focus_changed\",\"data\":{"
-						"\"target\":\"menu\",\"label\":\"%s\","
-						"\"index\":%d,\"has_submenu\":%s}}",
-						item->label,
-						menu->selected_index,
-						item->submenu ? "true" : "false");
-					wm_ipc_broadcast_event(&menu->server->ipc,
-						WM_IPC_EVENT_FOCUS_CHANGED, buf);
-				}
+				broadcast_selection(menu, item);
 				return true;
 			}
 		}
@@ -1861,19 +1866,7 @@ wm_menu_handle_key_for(struct wm_menu *root_menu, xkb_keysym_t sym)
 			if (item && item->type != WM_MENU_SEPARATOR) {
 				menu->selected_index = idx;
 				menu_update_render(menu);
-				/* Broadcast focus change for accessibility */
-				if (menu->server && item->label) {
-					char buf[512];
-					snprintf(buf, sizeof(buf),
-						"{\"event\":\"focus_changed\",\"data\":{"
-						"\"target\":\"menu\",\"label\":\"%s\","
-						"\"index\":%d,\"has_submenu\":%s}}",
-						item->label,
-						menu->selected_index,
-						item->submenu ? "true" : "false");
-					wm_ipc_broadcast_event(&menu->server->ipc,
-						WM_IPC_EVENT_FOCUS_CHANGED, buf);
-				}
+				broadcast_selection(menu, item);
 				return true;
 			}
 		}

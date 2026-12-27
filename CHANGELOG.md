@@ -86,6 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model...) mark the one in use, and only that one.
 - Ctrl+click on a menu item that reads the configuration again no longer
   uses the menu it destroyed, which could crash.
+- The IPC event for the selected menu item is valid JSON when its label
+  has quotes or backslashes.
 
 ## [2.0.1] - 2026-12-26
 
