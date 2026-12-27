@@ -220,6 +220,24 @@ wm_decoration_update(struct wm_decoration *decoration,
 	g_decoration_update_count++;
 }
 
+static void wm_view_move(struct wm_view *view, int x, int y)
+{
+	view->x = x;
+	view->y = y;
+	wlr_scene_node_set_position(&view->scene_tree->node, x, y);
+}
+static void wm_view_content_geometry(struct wm_view *view,
+	struct wlr_box *geo);
+static void wm_view_set_size(struct wm_view *view, int width, int height);
+/* As much of it as the tests look at */
+static void wm_view_adopt_state(struct wm_view *view, struct wm_view *from)
+{
+	struct wlr_box geo;
+	wm_view_move(view, from->x, from->y);
+	wm_view_content_geometry(from, &geo);
+	wm_view_set_size(view, geo.width, geo.height);
+	view->maximized = from->maximized;
+}
 static void wm_foreign_toplevel_set_minimized(struct wm_view *view,
 	bool minimized) { (void)view; (void)minimized; }
 static void wm_view_set_minimized_state(struct wm_view *view,

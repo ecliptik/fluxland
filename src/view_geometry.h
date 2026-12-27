@@ -64,6 +64,13 @@ void wm_view_clear_maximized(struct wm_view *view);
  * (maximized, tiled, fullscreen), now when in none. True when it is in one */
 bool wm_view_own_geometry(struct wm_view *view, struct wlr_box *geo);
 
+/*
+ * Take the place of another tab of its group: where it is, its size, whether
+ * it is maximized, fullscreen, shaded..., its layer and workspace. The frame
+ * is the group's, the tabs take turns in it.
+ */
+void wm_view_adopt_state(struct wm_view *view, struct wm_view *from);
+
 /* Its frame hidden or shown, and its place in the scene, as its fullscreen
  * state has them */
 void wm_view_update_fullscreen_frame(struct wm_view *view);

@@ -416,6 +416,54 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 	wm_foreign_toplevel_set_fullscreen(view, view->fullscreen);
 }
 
+void
+wm_view_adopt_state(struct wm_view *view, struct wm_view *from)
+{
+	bool was_maximized = view->maximized;
+	bool was_fullscreen = view->fullscreen;
+
+	view->saved_geometry = from->saved_geometry;
+	view->fullscreen_return = from->fullscreen_return;
+	view->fullscreen_shaded = from->fullscreen_shaded;
+	view->maximized = from->maximized;
+	view->fullscreen = from->fullscreen;
+	view->maximized_vert = from->maximized_vert;
+	view->maximized_horiz = from->maximized_horiz;
+	view->lhalf = from->lhalf;
+	view->rhalf = from->rhalf;
+	view->tile = from->tile;
+	view->snap_return = from->snap_return;
+	view->sticky = from->sticky;
+	view->layer = from->layer;
+	if (from->workspace)
+		view->workspace = from->workspace;
+
+	if (view->fullscreen != was_fullscreen) {
+		wm_view_update_fullscreen_frame(view);
+		wm_view_set_fullscreen_state(view, view->fullscreen);
+		wm_foreign_toplevel_set_fullscreen(view, view->fullscreen);
+	} else {
+		wm_view_rehome(view);
+	}
+	if (view->maximized != was_maximized) {
+		wm_view_set_maximized_state(view, view->maximized);
+		wm_foreign_toplevel_set_maximized(view, view->maximized);
+	}
+	if (view->decoration)
+		wm_decoration_set_shaded(view->decoration,
+			from->decoration && from->decoration->shaded,
+			view->server->style);
+
+	wm_view_move(view, from->x, from->y);
+	/* (None from one that is going away) */
+	struct wlr_box geo;
+	wm_view_content_geometry(from, &geo);
+	if (geo.width > 0 && geo.height > 0)
+		wm_view_set_size(view, geo.width, geo.height);
+	/* The other may not have drawn itself at the size it was given yet */
+	wm_view_refit(view);
+}
+
 /* --- Maximize vertical/horizontal --- */
 
 /*

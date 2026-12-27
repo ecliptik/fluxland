@@ -17,31 +17,15 @@
 #include "server.h"
 #include "tabgroup.h"
 #include "view.h"
+#include "view_geometry.h"
 
-/*
- * Synchronize a view's position and size to match the group's active
- * view.  Used when adding a view to a group or when the group is
- * resized/moved.
- */
+/* The tab takes the group's frame as the current one has it */
 static void
 sync_view_to_group(struct wm_tab_group *group, struct wm_view *view)
 {
 	struct wm_view *active = group->active_view;
-	if (!active || active == view) {
-		return;
-	}
-
-	/* Match position */
-	view->x = active->x;
-	view->y = active->y;
-	wlr_scene_node_set_position(&view->scene_tree->node,
-		view->x, view->y);
-
-	/* Match size */
-	struct wlr_box geo;
-	wm_view_content_geometry(active, &geo);
-	if (geo.width > 0 && geo.height > 0)
-		wm_view_set_size(view, geo.width, geo.height);
+	if (active && active != view)
+		wm_view_adopt_state(view, active);
 }
 
 /*
@@ -180,6 +164,9 @@ wm_tab_group_remove(struct wm_view *view)
 		heir = wl_container_of(link, heir, tab_link);
 		sync_view_to_group(group, heir);
 	}
+	/* One from the back leaves the frame as it is now */
+	if (view->mapped)
+		sync_view_to_group(group, view);
 	bool minimized = view->minimized;
 	bool shown = view->scene_tree->node.enabled && !minimized;
 
@@ -193,10 +180,9 @@ wm_tab_group_remove(struct wm_view *view)
 	 * overlap exactly -- unless it leaves because it was unmapped */
 	if (view->mapped) {
 		set_view_surface_visible(view, true);
-		view->x += 20;
-		view->y += 20;
-		wlr_scene_node_set_position(&view->scene_tree->node,
-			view->x, view->y);
+		/* (A maximized one fills the screen, as it does) */
+		if (!view->maximized && !view->fullscreen)
+			wm_view_move(view, view->x + 20, view->y + 20);
 	}
 
 	if (group->count == 0) {

@@ -513,6 +513,13 @@ wm_view_move_to_workspace(struct wm_view *view,
 	view->workspace = workspace;
 	wm_view_rehome(view);
 
+	/* Its tabs share its frame: they go too */
+	struct wm_view *tab;
+	if (view->tab_group) {
+		wl_list_for_each(tab, &view->tab_group->views, tab_link)
+			wm_view_move_to_workspace(tab, workspace);
+	}
+
 	/* Update toolbar icon bar (view changed workspace) */
 	wm_toolbar_update_iconbar(view->server->toolbar);
 }
@@ -779,6 +786,13 @@ wm_view_set_sticky(struct wm_view *view, bool sticky)
 
 	/* To the sticky tree (always visible), or back to its workspace's */
 	wm_view_rehome(view);
+
+	/* With its tabs */
+	struct wm_view *tab;
+	if (view->tab_group) {
+		wl_list_for_each(tab, &view->tab_group->views, tab_link)
+			wm_view_set_sticky(tab, sticky);
+	}
 
 	/* In per-output mode, refresh visibility */
 	if (is_per_output_mode(view->server))
