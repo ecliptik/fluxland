@@ -312,12 +312,8 @@ wm_tab_group_move_right(struct wm_tab_group *group, struct wm_view *view)
 
 	struct wl_list *next_link = view->tab_link.next;
 
-	/* Wrap: if at end, move to beginning */
-	if (next_link == &group->views) {
-		next_link = group->views.next;
-	}
-
-	/* Swap by removing and reinserting after the next element */
+	/* Swap by removing and reinserting after the next element. At the
+	 * end that is the list's head: it becomes the first */
 	wl_list_remove(&view->tab_link);
 	wl_list_insert(next_link, &view->tab_link);
 
@@ -338,12 +334,8 @@ wm_tab_group_move_left(struct wm_tab_group *group, struct wm_view *view)
 
 	struct wl_list *prev_link = view->tab_link.prev;
 
-	/* Wrap: if at beginning, move to end */
-	if (prev_link == &group->views) {
-		prev_link = group->views.prev;
-	}
-
-	/* Swap by removing and reinserting before the previous element */
+	/* Swap by removing and reinserting before the previous element. At
+	 * the beginning that is the list's head: it becomes the last */
 	wl_list_remove(&view->tab_link);
 	wl_list_insert(prev_link->prev, &view->tab_link);
 

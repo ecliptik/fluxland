@@ -901,15 +901,20 @@ test_move_right_wraps(void)
 	reset_globals();
 	struct wm_view v1 = make_view(0, "v1");
 	struct wm_view v2 = make_view(1, "v2");
+	struct wm_view v3 = make_view(2, "v3");
 
 	struct wm_tab_group *group = wm_tab_group_create(&v1);
 	wm_tab_group_add(group, &v2);
+	wm_tab_group_add(group, &v3);
 
 	/* Move last view right (should wrap to beginning area) */
-	struct wm_view *last = get_view_at(group, 1);
+	struct wm_view *last = get_view_at(group, 2);
+	struct wm_view *old_first = get_view_at(group, 0);
 	wm_tab_group_move_right(group, last);
 
-	assert(count_views_in_list(group) == 2);
+	assert(count_views_in_list(group) == 3);
+	assert(get_view_at(group, 0) == last);
+	assert(get_view_at(group, 1) == old_first);
 
 	wm_tab_group_destroy(group);
 	printf("  PASS: move_right_wraps\n");
@@ -921,15 +926,20 @@ test_move_left_wraps(void)
 	reset_globals();
 	struct wm_view v1 = make_view(0, "v1");
 	struct wm_view v2 = make_view(1, "v2");
+	struct wm_view v3 = make_view(2, "v3");
 
 	struct wm_tab_group *group = wm_tab_group_create(&v1);
 	wm_tab_group_add(group, &v2);
+	wm_tab_group_add(group, &v3);
 
 	/* Move first view left (should wrap to end area) */
 	struct wm_view *first = get_view_at(group, 0);
+	struct wm_view *old_last = get_view_at(group, 2);
 	wm_tab_group_move_left(group, first);
 
-	assert(count_views_in_list(group) == 2);
+	assert(count_views_in_list(group) == 3);
+	assert(get_view_at(group, 2) == first);
+	assert(get_view_at(group, 1) == old_last);
 
 	wm_tab_group_destroy(group);
 	printf("  PASS: move_left_wraps\n");

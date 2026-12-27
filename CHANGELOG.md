@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accented letters that way, `ação` became `au00e7u00e3o`.
 - Programs started by fluxland no longer inherit an ignored `SIGPIPE`,
   with which pipelines such as `yes | head` never ended.
+- `MoveTabRight` on the last tab makes it the first, and `MoveTabLeft` on
+  the first one the last; with two tabs they did nothing, with more the tab
+  landed one place off.
 
 ## [2.0.1] - 2026-12-26
 
