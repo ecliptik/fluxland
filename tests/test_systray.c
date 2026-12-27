@@ -1402,8 +1402,21 @@ test_left_click_menu_when_there_is_no_activate(void)
 	printf("  PASS: test_left_click_menu_when_there_is_no_activate\n");
 }
 
+/* The item of a program, wherever it is */
+static struct wm_systray_item *
+find_item_by_bus_name(struct wm_systray *systray, const char *bus_name)
+{
+	struct wm_systray_item *item;
+	wl_list_for_each(item, &systray->items, link) {
+		if (strcmp(item->bus_name, bus_name) == 0)
+			return find_item(systray, bus_name, item->object_path);
+	}
+	assert(!find_item(systray, bus_name, "/StatusNotifierItem"));
+	return NULL;
+}
+
 /*
- * Test 9: find_item_by_bus_name locates existing items and returns
+ * Test 9: find_item locates existing items and returns
  * NULL for non-existent ones.
  */
 static void
@@ -1420,6 +1433,9 @@ test_find_item_by_bus_name(void)
 	assert(find_item_by_bus_name(systray, ":1.50") == a);
 	assert(find_item_by_bus_name(systray, ":1.51") == b);
 	assert(find_item_by_bus_name(systray, "org.app.Tray") == c);
+
+	/* Another item of the same program */
+	assert(find_item(systray, ":1.50", "/other") == NULL);
 
 	/* Non-existent name returns NULL */
 	assert(find_item_by_bus_name(systray, ":1.99") == NULL);

@@ -238,11 +238,13 @@ scale_icon(cairo_surface_t *src, int target_size)
 /* --- Systray item management --- */
 
 static struct wm_systray_item *
-find_item_by_bus_name(struct wm_systray *systray, const char *bus_name)
+find_item(struct wm_systray *systray, const char *bus_name,
+	const char *object_path)
 {
 	struct wm_systray_item *item;
 	wl_list_for_each(item, &systray->items, link) {
-		if (strcmp(item->bus_name, bus_name) == 0) {
+		if (strcmp(item->bus_name, bus_name) == 0 &&
+		    strcmp(item->object_path, object_path) == 0) {
 			return item;
 		}
 	}
@@ -824,10 +826,11 @@ method_register_item(sd_bus_message *msg, void *userdata,
 			"Cannot determine bus name");
 	}
 
-	/* Check for duplicate */
-	if (find_item_by_bus_name(systray, bus_name)) {
-		wlr_log(WLR_DEBUG, "systray: item %s already registered",
-			bus_name);
+	/* Check for duplicate (one program may have several items, each at
+	 * a path of its own) */
+	if (find_item(systray, bus_name, object_path)) {
+		wlr_log(WLR_DEBUG, "systray: item %s%s already registered",
+			bus_name, object_path);
 		return sd_bus_reply_method_return(msg, "");
 	}
 
@@ -958,7 +961,8 @@ handle_name_owner_changed(sd_bus_message *msg, void *userdata,
 		return 0;
 	}
 
-	/* Check if this was a registered tray item */
+	/* Its tray items go, however many it had */
+	bool gone = false;
 	struct wm_systray_item *item, *tmp;
 	wl_list_for_each_safe(item, tmp, &systray->items, link) {
 		if (strcmp(item->bus_name, name) == 0 ||
@@ -974,16 +978,14 @@ handle_name_owner_changed(sd_bus_message *msg, void *userdata,
 				"s", item->bus_name);
 
 			systray_item_destroy(item);
-
-			/* Relayout */
-			wm_systray_layout(systray, systray->x, systray->y,
-				systray->width, systray->height);
-			if (systray->server->toolbar) {
-				wm_toolbar_relayout(
-					systray->server->toolbar);
-			}
-			break;
+			gone = true;
 		}
+	}
+	if (gone) {
+		wm_systray_layout(systray, systray->x, systray->y,
+			systray->width, systray->height);
+		if (systray->server->toolbar)
+			wm_toolbar_relayout(systray->server->toolbar);
 	}
 
 	return 0;
