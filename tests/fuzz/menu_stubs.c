@@ -91,6 +91,10 @@ void wm_cut_corners(cairo_surface_t *surface, int x, int y, int frame_w,
 	int frame_h, uint8_t corners)
 	{ (void)surface; (void)x; (void)y; (void)frame_w; (void)frame_h;
 	  (void)corners; }
+bool wm_corner_cut_at(int frame_w, int frame_h, uint8_t corners, int px,
+	int py)
+	{ (void)frame_w; (void)frame_h; (void)corners; (void)px; (void)py;
+	  return false; }
 cairo_surface_t *wm_load_pixmap(const char *path, int width, int height)
 	{ (void)path; (void)width; (void)height; return NULL; }
 
@@ -114,3 +118,7 @@ int wm_font_height(const struct wm_font *font, float scale)
 	{ (void)font; (void)scale; return 12; }
 cairo_surface_t *wm_load_image(const char *path) { (void)path; return NULL; }
 
+/* systray_menu.c: a tray icon's menu entry chosen */
+#include "systray_menu.h"
+void wm_systray_menu_activate(struct wm_server *server, const char *spec)
+	{ (void)server; (void)spec; }
