@@ -1569,12 +1569,16 @@ handle_cursor_axis(struct wl_listener *listener, void *data)
 	    !wm_input_horizontal_scroll(server, &event->pointer->base))
 		return;
 
+	/* Locked: it is for the lock surface alone, wherever the pointer is
+	 * (what is under it, the toolbar or the desktop, is covered) */
+	bool locked = wm_session_is_locked(server);
+
 	/* The wheel is buttons 4-7 to mouse bindings */
-	if (handle_wheel_binding(server, event))
+	if (!locked && handle_wheel_binding(server, event))
 		return;
 
 	/* Check if toolbar consumes this scroll event */
-	if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL &&
+	if (!locked && event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL &&
 	    wm_pointer_on_toolbar(server, server->cursor->x,
 		    server->cursor->y) &&
 	    wm_toolbar_handle_scroll(server->toolbar,

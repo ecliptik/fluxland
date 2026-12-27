@@ -1605,9 +1605,10 @@ static void wm_idle_notify_activity(struct wm_server *server)
 	{ (void)server; }
 static void wm_toolbar_notify_pointer_motion(struct wm_toolbar *tb,
 	double x, double y) { (void)tb; (void)x; (void)y; }
+static int g_toolbar_scroll_count;
 static bool wm_toolbar_handle_scroll(struct wm_toolbar *tb, double x,
 	double y, double delta) { (void)tb; (void)x; (void)y; (void)delta;
-	return false; }
+	g_toolbar_scroll_count++; return true; }
 static bool wm_toolbar_handle_button(struct wm_toolbar *tb, double x,
 	double y, uint32_t button) { (void)tb; (void)x; (void)y;
 	(void)button; return false; }
@@ -3256,6 +3257,34 @@ test_handle_cursor_axis(void)
 	printf("  PASS: handle_cursor_axis\n");
 }
 
+/* Over the toolbar: it takes the wheel, unless the screen is locked */
+static void
+test_handle_cursor_axis_locked(void)
+{
+	setup_with_cursor_init();
+	struct wlr_pointer ptr = {0};
+	struct wlr_pointer_axis_event event = {
+		.pointer = &ptr,
+		.time_msec = 5000,
+		.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL,
+		.delta = 15.0,
+	};
+	g_toolbar_contains = true;
+	g_toolbar_scroll_count = 0;
+	g_axis_notify_count = 0;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_toolbar_scroll_count == 1 && g_axis_notify_count == 0);
+
+	test_server.session_lock.locked = true;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_toolbar_scroll_count == 1 && g_axis_notify_count == 1);
+
+	test_server.session_lock.locked = false;
+	g_toolbar_contains = false;
+	teardown_cursor_init();
+	printf("  PASS: handle_cursor_axis_locked\n");
+}
+
 /* horizontalScroll: false drops sideways scrolling, and only that */
 static void
 test_handle_cursor_axis_horizontal_off(void)
@@ -4212,6 +4241,7 @@ main(void)
 	test_handle_cursor_button_locked();
 	test_handle_cursor_button_double_click();
 	test_handle_cursor_axis();
+	test_handle_cursor_axis_locked();
 	test_handle_cursor_axis_horizontal_off();
 	test_handle_cursor_frame();
 	test_handle_touch_events();
