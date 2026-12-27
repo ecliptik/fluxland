@@ -254,6 +254,26 @@ get_view_output_area(struct wm_view *view, struct wlr_box *area)
 
 /* --- Toggle maximize --- */
 
+/*
+ * Before a maximize, half or tile: the window as it is, to go back to. What
+ * a state it is in now has changed is not (its width when it is maximized
+ * horizontally, say): that was saved when it entered it.
+ */
+static void
+save_free_geometry(struct wm_view *view, const struct wlr_box *now)
+{
+	bool both = view->maximized || view->lhalf || view->rhalf ||
+		view->tile.active;
+	if (!both && !view->maximized_horiz) {
+		view->saved_geometry.x = now->x;
+		view->saved_geometry.width = now->width;
+	}
+	if (!both && !view->maximized_vert) {
+		view->saved_geometry.y = now->y;
+		view->saved_geometry.height = now->height;
+	}
+}
+
 void
 wm_view_toggle_maximize(struct wm_view *view)
 {
@@ -263,11 +283,13 @@ wm_view_toggle_maximize(struct wm_view *view)
 
 	if (view->fullscreen) {
 		/* Stays so; this is what it goes back to */
-		if (view->maximized)
+		bool was = view->maximized;
+		if (was)
 			view->fullscreen_return = view->saved_geometry;
 		else
-			view->saved_geometry = view->fullscreen_return;
-		view->maximized = !view->maximized;
+			save_free_geometry(view, &view->fullscreen_return);
+		wm_view_clear_maximized(view);
+		view->maximized = !was;
 	} else if (view->maximized) {
 		/* Restore saved geometry */
 		wm_view_set_size(view, view->saved_geometry.width,
@@ -280,7 +302,10 @@ wm_view_toggle_maximize(struct wm_view *view)
 		view->snap_return.active = false;
 	} else {
 		/* Save current geometry and maximize */
-		wm_view_get_geometry(view, &view->saved_geometry);
+		struct wlr_box now;
+		wm_view_get_geometry(view, &now);
+		save_free_geometry(view, &now);
+		wm_view_clear_maximized(view);
 
 		struct wlr_box max_box;
 		if (wm_view_maximize_area(view, &max_box))
@@ -373,76 +398,73 @@ wm_view_toggle_fullscreen(struct wm_view *view)
 
 /* --- Maximize vertical/horizontal --- */
 
+/*
+ * Maximized in the ways given, the window as it was in the other; the
+ * state it had, if any, ends
+ */
+static void
+set_maximized_axes(struct wm_view *view, bool vert, bool horiz)
+{
+	struct wlr_box now, area;
+	wm_view_get_geometry(view, &now);
+	save_free_geometry(view, &now);
+	wm_view_clear_maximized(view);
+
+	struct wlr_box box = view->saved_geometry;
+	if (!vert && !horiz) {
+		wm_view_move(view, box.x, box.y);
+		wm_view_set_size(view, box.width, box.height);
+	} else if (wm_view_maximize_area(view, &area)) {
+		int top, bottom, left, right;
+		wm_view_frame_extents(view, &top, &bottom, &left, &right);
+		box.width += left + right;
+		box.height += top + bottom;
+		if (vert) {
+			box.y = area.y;
+			box.height = area.height;
+		}
+		if (horiz) {
+			box.x = area.x;
+			box.width = area.width;
+		}
+		set_maximized_box(view, &box);
+	}
+	view->maximized_vert = vert;
+	view->maximized_horiz = horiz;
+}
+
+/*
+ * FluxboxWindow::maximizeVertical and maximizeHorizontal: each turns its way
+ * on or off and leaves the other; a window maximized both ways is maximized
+ */
 void
 wm_view_maximize_vert(struct wm_view *view)
 {
-	if (!view) {
-		return;
-	}
-
-	if (!wm_view_surface(view) || !view->scene_tree->node.enabled ||
-	    view->fullscreen)
+	if (!view || !wm_view_surface(view) ||
+	    !view->scene_tree->node.enabled || view->fullscreen)
 		return;
 
-	if (view->maximized_vert) {
-		/* Restore saved y and height */
-		struct wlr_box cur;
-		wm_view_get_geometry(view, &cur);
-		wm_view_move(view, view->x, view->saved_geometry.y);
-		wm_view_set_size(view, cur.width, view->saved_geometry.height);
-		view->maximized_vert = false;
-	} else {
-		/* Save current geometry */
-		struct wlr_box geo;
-		wm_view_get_geometry(view, &geo);
-		view->saved_geometry.y = view->y;
-		view->saved_geometry.height = geo.height;
-
-		struct wlr_box area, frame;
-		if (wm_view_maximize_area(view, &area)) {
-			wm_view_frame_box(view, &frame);
-			frame.y = area.y;
-			frame.height = area.height;
-			set_maximized_box(view, &frame);
-		}
-		view->maximized_vert = true;
-	}
+	bool vert = view->maximized || view->maximized_vert;
+	bool horiz = view->maximized || view->maximized_horiz;
+	if (horiz && !vert)
+		wm_view_toggle_maximize(view);
+	else
+		set_maximized_axes(view, !vert, horiz);
 }
 
 void
 wm_view_maximize_horiz(struct wm_view *view)
 {
-	if (!view) {
-		return;
-	}
-
-	if (!wm_view_surface(view) || !view->scene_tree->node.enabled ||
-	    view->fullscreen)
+	if (!view || !wm_view_surface(view) ||
+	    !view->scene_tree->node.enabled || view->fullscreen)
 		return;
 
-	if (view->maximized_horiz) {
-		/* Restore saved x and width */
-		struct wlr_box cur;
-		wm_view_get_geometry(view, &cur);
-		wm_view_move(view, view->saved_geometry.x, view->y);
-		wm_view_set_size(view, view->saved_geometry.width, cur.height);
-		view->maximized_horiz = false;
-	} else {
-		/* Save current geometry */
-		struct wlr_box geo;
-		wm_view_get_geometry(view, &geo);
-		view->saved_geometry.x = view->x;
-		view->saved_geometry.width = geo.width;
-
-		struct wlr_box area, frame;
-		if (wm_view_maximize_area(view, &area)) {
-			wm_view_frame_box(view, &frame);
-			frame.x = area.x;
-			frame.width = area.width;
-			set_maximized_box(view, &frame);
-		}
-		view->maximized_horiz = true;
-	}
+	bool vert = view->maximized || view->maximized_vert;
+	bool horiz = view->maximized || view->maximized_horiz;
+	if (vert && !horiz)
+		wm_view_toggle_maximize(view);
+	else
+		set_maximized_axes(view, vert, !horiz);
 }
 
 /* --- LHalf / RHalf (half-screen tiling) --- */
@@ -469,13 +491,11 @@ wm_view_lhalf(struct wm_view *view)
 		return;
 	}
 
-	/* Save geometry if not already in a tiled/maximized state */
-	if (!view->maximized && !view->rhalf)
-		wm_view_get_geometry(view, &view->saved_geometry);
-
-	struct wlr_box area;
+	struct wlr_box area, now;
 	if (!get_view_output_area(view, &area))
 		return;
+	wm_view_get_geometry(view, &now);
+	save_free_geometry(view, &now);
 
 	area.width /= 2;
 	wm_view_set_frame_box(view, &area);
@@ -507,13 +527,11 @@ wm_view_rhalf(struct wm_view *view)
 		return;
 	}
 
-	/* Save geometry if not already in a tiled/maximized state */
-	if (!view->maximized && !view->lhalf)
-		wm_view_get_geometry(view, &view->saved_geometry);
-
-	struct wlr_box area;
+	struct wlr_box area, now;
 	if (!get_view_output_area(view, &area))
 		return;
+	wm_view_get_geometry(view, &now);
+	save_free_geometry(view, &now);
 
 	int half_w = area.width / 2;
 	area.x += half_w;
@@ -683,11 +701,9 @@ wm_view_tile(struct wm_view *view, int x, int y, int w, int h)
 	if (!wm_view_maximize_area(view, &area))
 		return;
 
-	bool in_state = view->maximized || view->maximized_vert ||
-		view->maximized_horiz || view->lhalf || view->rhalf ||
-		view->tile.active;
-	if (!in_state)
-		wm_view_get_geometry(view, &view->saved_geometry);
+	struct wlr_box now;
+	wm_view_get_geometry(view, &now);
+	save_free_geometry(view, &now);
 	wm_view_clear_maximized(view);
 
 	view->tile = (struct wm_tile){ true, x, y, w, h };
