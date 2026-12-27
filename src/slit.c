@@ -468,6 +468,42 @@ handle_slit_client_unmap(struct wl_listener *listener, void *data)
 }
 
 static void
+slit_client_listen(struct wm_slit_client *client)
+{
+	struct wlr_surface *surface = client->xsurface->surface;
+	if (client->listening || !surface)
+		return;
+	client->map.notify = handle_slit_client_map;
+	wl_signal_add(&surface->events.map, &client->map);
+	client->unmap.notify = handle_slit_client_unmap;
+	wl_signal_add(&surface->events.unmap, &client->unmap);
+	client->listening = true;
+}
+
+static void
+slit_client_unlisten(struct wm_slit_client *client)
+{
+	if (!client->listening)
+		return;
+	wl_list_remove(&client->map.link);
+	wl_list_remove(&client->unmap.link);
+	client->listening = false;
+}
+
+/* The X window is withdrawn: its wl_surface goes, and it may be mapped
+ * again with another (wm_slit_add_client(), which finds this client) */
+static void
+handle_slit_client_dissociate(struct wl_listener *listener, void *data)
+{
+	struct wm_slit_client *client =
+		wl_container_of(listener, client, dissociate);
+
+	slit_client_unlisten(client);
+	if (client->mapped)
+		handle_slit_client_unmap(&client->unmap, NULL);
+}
+
+static void
 handle_slit_client_destroy(struct wl_listener *listener, void *data)
 {
 	struct wm_slit_client *client =
@@ -641,7 +677,21 @@ wm_slit_add_client(struct wm_slit *slit, void *surface)
 		return NULL;
 	}
 
-	struct wm_slit_client *client = calloc(1, sizeof(*client));
+	struct wm_slit_client *client;
+#ifdef WM_HAS_XWAYLAND
+	/* Withdrawn and mapped again: in the place it had */
+	wl_list_for_each(client, &slit->clients, link) {
+		if (client->type != WM_SLIT_CLIENT_XWAYLAND ||
+		    client->xsurface != surface)
+			continue;
+		slit_client_listen(client);
+		if (!client->mapped)
+			handle_slit_client_map(&client->map, NULL);
+		return client;
+	}
+#endif
+
+	client = calloc(1, sizeof(*client));
 	if (!client) {
 		return NULL;
 	}
@@ -657,11 +707,10 @@ wm_slit_add_client(struct wm_slit *slit, void *surface)
 	client->height = xsurface->height > 0 ? xsurface->height : 64;
 
 	/* Listen for surface lifecycle events */
-	client->map.notify = handle_slit_client_map;
-	wl_signal_add(&xsurface->surface->events.map, &client->map);
+	slit_client_listen(client);
 
-	client->unmap.notify = handle_slit_client_unmap;
-	wl_signal_add(&xsurface->surface->events.unmap, &client->unmap);
+	client->dissociate.notify = handle_slit_client_dissociate;
+	wl_signal_add(&xsurface->events.dissociate, &client->dissociate);
 
 	client->destroy.notify = handle_slit_client_destroy;
 	wl_signal_add(&xsurface->events.destroy, &client->destroy);
@@ -813,8 +862,8 @@ wm_slit_remove_client(struct wm_slit_client *client)
 
 #ifdef WM_HAS_XWAYLAND
 	if (client->type == WM_SLIT_CLIENT_XWAYLAND) {
-		wl_list_remove(&client->map.link);
-		wl_list_remove(&client->unmap.link);
+		slit_client_unlisten(client);
+		wl_list_remove(&client->dissociate.link);
 		wl_list_remove(&client->destroy.link);
 		wl_list_remove(&client->configure.link);
 	}

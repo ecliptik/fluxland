@@ -64,6 +64,8 @@ struct wm_slit_client {
 	struct wl_listener unmap;
 	struct wl_listener destroy;
 	struct wl_listener configure;
+	struct wl_listener dissociate;
+	bool listening; /* map and unmap are on xsurface->surface */
 #endif
 
 	/* Native Wayland client (XDG toplevel) */

@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The lock screen was asked to resize at every frame; now when its monitor
   changes, and it follows a monitor that is moved
 - A stylus tap on a panel crashed, taking the panel for a window
+- An X11 dockapp that hides its window crashed the compositor; it goes back
+  to its place in the slit when it shows it again
 
 ## [2.0.1] - 2026-12-26
 
