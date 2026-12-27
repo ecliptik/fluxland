@@ -801,6 +801,7 @@ const char *wm_activation_token_create(struct wm_server *server)
 
 struct wm_systray_item {
 	char *bus_name;
+	char *owner;
 	char *object_path;
 	char *id;
 	int order;

@@ -268,6 +268,7 @@ systray_item_destroy(struct wm_systray_item *item)
 		cairo_surface_destroy(item->icon_pixmap);
 	}
 	free(item->bus_name);
+	free(item->owner);
 	free(item->object_path);
 	free(item->id);
 	free(item->icon_name);
@@ -718,9 +719,50 @@ handle_get_is_menu(sd_bus_message *reply, void *userdata,
 	return 0;
 }
 
+static int
+handle_get_owner(sd_bus_message *reply, void *userdata,
+	sd_bus_error *ret_error)
+{
+	struct wm_systray_item *item = query_take_item(userdata);
+
+	if (!item || sd_bus_message_is_method_error(reply, NULL)) {
+		return 0;
+	}
+
+	const char *val = NULL;
+	if (sd_bus_message_read(reply, "s", &val) >= 0 && val) {
+		free(item->owner);
+		item->owner = strdup(val);
+	}
+	return 0;
+}
+
+/* Who is behind an item's well-known name: its signals come from there.
+ * (Not who registered it: Qt does that on another connection.) */
+static void
+query_owner(struct wm_systray_item *item)
+{
+	if (item->bus_name[0] == ':') {
+		return;
+	}
+	struct item_query *q = malloc(sizeof(*q));
+	if (!q) {
+		return;
+	}
+	q->systray = item->systray;
+	q->item = item;
+	if (sd_bus_call_method_async(item->systray->bus, NULL,
+			"org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus", "GetNameOwner",
+			handle_get_owner, q, "s", item->bus_name) < 0) {
+		free(q);
+	}
+}
+
 static void
 query_item_properties(struct wm_systray *systray, struct wm_systray_item *item)
 {
+	query_owner(item);
 	query_property(item, "Id", handle_get_id);
 	query_property(item, "IconThemePath", handle_get_icon_theme_path);
 	query_property(item, "IconName", handle_get_icon_name);
@@ -734,7 +776,8 @@ query_item_properties(struct wm_systray *systray, struct wm_systray_item *item)
 /*
  * NewIcon, NewToolTip and NewTitle: an item (the battery's charge) says
  * what it shows changed, so we ask again.  The signal's sender is the
- * item's unique name, which is its bus_name when it registered with that.
+ * item's unique name: its bus_name when it registered with that, else
+ * the owner of the name it did (KDE's and Qt's items have a name).
  */
 static struct wm_systray_item *
 item_of_signal(struct wm_systray *systray, sd_bus_message *msg)
@@ -747,7 +790,8 @@ item_of_signal(struct wm_systray *systray, sd_bus_message *msg)
 
 	struct wm_systray_item *item;
 	wl_list_for_each(item, &systray->items, link) {
-		if (strcmp(item->bus_name, sender) == 0 &&
+		if ((strcmp(item->bus_name, sender) == 0 ||
+		     (item->owner && strcmp(item->owner, sender) == 0)) &&
 		    (!path || strcmp(item->object_path, path) == 0)) {
 			return item;
 		}

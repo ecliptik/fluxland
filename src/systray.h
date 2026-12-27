@@ -33,7 +33,8 @@ int wm_systray_pin_order(const char *pin_left, const char *pin_right,
 
 /* A single tray icon item */
 struct wm_systray_item {
-	char *bus_name;        /* D-Bus sender / unique name */
+	char *bus_name;        /* D-Bus name it registered with */
+	char *owner;           /* unique name behind a well-known bus_name */
 	char *object_path;     /* /StatusNotifierItem or custom path */
 	char *id;              /* application identifier */
 	int order;             /* systray.pinLeft (< 0) / pinRight (> 0) */
