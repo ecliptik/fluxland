@@ -88,6 +88,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uses the menu it destroyed, which could crash.
 - The IPC event for the selected menu item is valid JSON when its label
   has quotes or backslashes.
+- A key chain goes on when a modifier is pressed for its next key
+  (`Control x Shift d`); it was aborted.
+- `Mod4+Shift+E` exits, as the manual says, while a program inhibits the
+  shortcuts.
+- When the session D-Bus ends, the system tray no longer keeps a CPU busy
+  and fills the log.
+- The system tray shows all the icons of a program that has several, updates
+  those of KDE and Qt programs, and hides, moves and is raised with the
+  toolbar.
+- `Reconfigure` applies the toolbar, slit and titlebar settings of the init
+  without the style having to change too, takes back what a line removed
+  from it had set, keeps the mode of the wallpaper (centered, tiled) that
+  `SetWallpaper` chose, and changes `workspaceMode` without losing windows.
+- The toolbar's clock runs when `Reconfigure` or the menu shows the toolbar.
+- `Remember` keeps the lines of the window's `apps` entry it has nothing to
+  say about (`[FocusHidden]`, `[Jump]`, comments...), and the full height of
+  a shaded window.
+- The slitlist file keeps the names, and the order, of the dockapps that
+  aren't running; the first one to start erased the others.
+- `slit.autoHide` hides the slit, and the pointer at its edge of the screen
+  brings it back; it did nothing before.
+- `FocusNext`, `FocusPrev`, the iconbar and taskbars no longer give the
+  keyboard to a window that can't be seen: the first two pass over it, the
+  others show it.
+- `Deiconify`, `DeiconifyAll` and `ShowDesktop` leave alone the windows
+  behind another tab or on another workspace, which they also showed.
+- A window that gets the focus while the animation minimizes it comes back,
+  instead of disappearing with the keyboard.
+- A window that is hidden by its program leaves its tab group, and the next
+  tab takes its place and the focus.
+- The tabs of a group share all the state of its frame (maximized,
+  fullscreen, shaded, sticky, workspace, layer), not only its place and size.
+- `MaximizeVertical`, `MaximizeHorizontal`, `Maximize`, `LHalf`, `RHalf` and
+  `TileTo` after one another go back to the window's original geometry, and
+  the first two turn their way off on a maximized window, as in Fluxbox.
+  They don't change a fullscreen window, and the client is told when a half
+  ends its maximize.
+- A shaded window that goes fullscreen is shown; it was only a black
+  screen or the desktop.
+- A window that is hidden and shown again by its program no longer comes
+  back half fullscreen or maximized, and is placed like a new one.
+- Sticky windows are stacked with the others; they were always on top.
 
 ## [2.0.1] - 2026-12-26
 

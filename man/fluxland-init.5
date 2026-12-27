@@ -600,7 +600,8 @@ Padding between tabs in pixels (default: 0; also
 .SH SLIT SETTINGS
 .TP
 .B session.screen0.slit.autoHide
-Auto-hide the slit (default: false).
+Hide the slit when the pointer is not on it; the edge of the screen
+beside it brings it back (default: false).
 .TP
 .B session.screen0.slit.autoRaise
 Bring the slit above the windows while the pointer is on it
@@ -650,7 +651,8 @@ Slit opacity (0\-255, default: 255).
 Allow maximized windows to cover the slit (default: false).
 .TP
 .B session.slitlistFile
-Path to the slit client ordering file.
+Path to the slit client ordering file. It keeps the names of the programs
+that are not running, one per line, in the order they take in the slit.
 .SH MENU SETTINGS
 .TP
 .B session.screen0.clientMenu.usePixmap

@@ -5281,6 +5281,53 @@ test_maximize_horiz_with_output(void)
 	printf("  PASS: maximize_horiz_with_output\n");
 }
 
+/* One way to maximize, or a half, after another: back to the same place */
+static void
+test_maximize_states_mixed(void)
+{
+	init_test_server();
+	setup_mock_view(0, &test_workspace);
+	setup_mock_output(0, 0, 0, 1920, 1080);
+	g_output_at_return = &test_wlr_outputs[0];
+	struct wm_view *v = &test_views[0];
+	v->mapped = true;
+	v->x = 100;
+	v->y = 200;
+
+	/* Off on a maximized window, which stays so the other way */
+	wm_view_toggle_maximize(v);
+	assert(v->maximized);
+	wm_view_maximize_vert(v);
+	assert(!v->maximized && !v->maximized_vert && v->maximized_horiz);
+	assert(v->y == 200);
+	/* Both ways: maximized */
+	wm_view_maximize_vert(v);
+	assert(v->maximized && !v->maximized_vert && !v->maximized_horiz);
+	wm_view_toggle_maximize(v);
+	assert(!v->maximized && v->x == 100 && v->y == 200);
+
+	/* A half after one way */
+	wm_view_maximize_vert(v);
+	assert(v->y == 0 && v->x == 100);
+	wm_view_lhalf(v);
+	assert(v->lhalf && !v->maximized_vert);
+	wm_view_maximize_horiz(v);
+	assert(!v->lhalf && v->maximized_horiz && v->y == 200);
+	wm_view_maximize_horiz(v);
+	assert(v->x == 100 && v->y == 200);
+
+	/* Not while it is fullscreen */
+	v->fullscreen = true;
+	wm_view_maximize_vert(v);
+	wm_view_rhalf(v);
+	assert(!v->maximized_vert && !v->rhalf);
+
+	wl_list_remove(&v->link);
+	wl_list_remove(&test_outputs[0].link);
+	g_output_at_return = NULL;
+	printf("  PASS: maximize_states_mixed\n");
+}
+
 /* ===== json_escape: zero-size buffer ===== */
 
 static void
@@ -6358,6 +6405,7 @@ main(void)
 	test_maximize_already_rhalf();
 	test_maximize_vert_with_output();
 	test_maximize_horiz_with_output();
+	test_maximize_states_mixed();
 
 	/* json_escape zero buffer */
 	test_json_escape_zero_buffer();
