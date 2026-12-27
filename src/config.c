@@ -1853,12 +1853,15 @@ apply_wallpaper_config(struct wm_config *config, struct rc_database *db)
 {
 	const char *val;
 
+	/* (Read again: not the one from before, which may be SetWallpaper's
+	 * with a mode of its own, in the lastwallpaper file) */
+	free(config->wallpaper);
+	config->wallpaper = NULL;
+	config->wallpaper_from_last = false;
 	val = rc_get_string(db, "session.screen0.wallpaper");
-	if (val) {
-		free(config->wallpaper);
+	if (val)
 		config->wallpaper = resolve_path(config->config_dir,
 						 val, "wallpaper.png");
-	}
 
 	val = rc_get_string(db, "session.screen0.wallpaperMode");
 	config->wallpaper_mode = parse_wallpaper_mode(val);
