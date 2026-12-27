@@ -1920,8 +1920,84 @@ apply_wallpaper_config(struct wm_config *config, struct rc_database *db)
 }
 
 static void
+swap_string(char **a, char **b)
+{
+	char *t = *a;
+	*a = *b;
+	*b = t;
+}
+
+/*
+ * The settings that are only set by a line of the init, back to their
+ * defaults before it is applied: a line taken out since the last time
+ * counts as much as one that changed.
+ */
+static void
+reset_optional_settings(struct wm_config *config)
+{
+	struct wm_config *fresh = config_create();
+	if (!fresh)
+		return;
+	/* The files are looked for in this configuration's directory */
+	free(fresh->config_dir);
+	fresh->config_dir = config->config_dir;
+
+	char **const strings[][2] = {
+		{ &config->toolbar_tools, &fresh->toolbar_tools },
+		{ &config->titlebar_left, &fresh->titlebar_left },
+		{ &config->titlebar_right, &fresh->titlebar_right },
+		{ &config->clock_format, &fresh->clock_format },
+		{ &config->xkb_rules, &fresh->xkb_rules },
+		{ &config->xkb_model, &fresh->xkb_model },
+		{ &config->xkb_layout, &fresh->xkb_layout },
+		{ &config->xkb_variant, &fresh->xkb_variant },
+		{ &config->xkb_options, &fresh->xkb_options },
+		{ &config->root_command, &fresh->root_command },
+		{ &config->default_deco, &fresh->default_deco },
+		{ &config->iconbar_iconified_pattern,
+			&fresh->iconbar_iconified_pattern },
+		{ &config->wallpaper_color, &fresh->wallpaper_color },
+		{ &config->style_overlay, &fresh->style_overlay },
+	};
+	for (size_t i = 0; i < sizeof(strings) / sizeof(strings[0]); i++)
+		swap_string(strings[i][0], strings[i][1]);
+
+	if (config->config_dir) {
+		const struct { char **path; const char *name; } files[] = {
+			{ &config->keys_file, "keys" },
+			{ &config->apps_file, "apps" },
+			{ &config->menu_file, "menu" },
+			{ &config->style_file, "styles/default" },
+			{ &config->slitlist_file, "slitlist" },
+		};
+		for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+			free(*files[i].path);
+			*files[i].path = resolve_path(config->config_dir, NULL,
+				files[i].name);
+		}
+	}
+
+	config->iconbar_alignment = fresh->iconbar_alignment;
+	config->iconbar_wheel_mode = fresh->iconbar_wheel_mode;
+	config->tab_focus_model = fresh->tab_focus_model;
+	config->update_activation_env = fresh->update_activation_env;
+	memcpy(config->mouse_button_map, fresh->mouse_button_map,
+		sizeof(config->mouse_button_map));
+
+	fresh->config_dir = NULL;
+	config_destroy(fresh);
+}
+
+static bool
+same_string(const char *a, const char *b)
+{
+	return a && b ? strcmp(a, b) == 0 : a == b;
+}
+
+static void
 apply_rc_to_config(struct wm_config *config, struct rc_database *db)
 {
+	reset_optional_settings(config);
 	apply_workspace_config(config, db);
 	apply_focus_config(config, db);
 	apply_window_config(config, db);
@@ -2039,7 +2115,26 @@ config_set_resource(struct wm_config *config, const char *key,
 int
 config_reload(struct wm_config *config)
 {
-	return config_load(config, NULL);
+	char *files[] = { config->keys_file, config->apps_file,
+		config->menu_file, config->style_file, config->style_overlay };
+	for (int i = 0; i < 5; i++)
+		files[i] = files[i] ? strdup(files[i]) : NULL;
+
+	int ret = config_load(config, NULL);
+
+	/* Another file has not been read, whatever its time */
+	if (!same_string(files[0], config->keys_file))
+		config->keys_file_mtime = 0;
+	if (!same_string(files[1], config->apps_file))
+		config->apps_file_mtime = 0;
+	if (!same_string(files[2], config->menu_file))
+		config->menu_file_mtime = 0;
+	if (!same_string(files[3], config->style_file) ||
+	    !same_string(files[4], config->style_overlay))
+		config->style_file_mtime = config->style_overlay_mtime = 0;
+	for (int i = 0; i < 5; i++)
+		free(files[i]);
+	return ret;
 }
 
 bool

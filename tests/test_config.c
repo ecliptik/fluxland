@@ -475,6 +475,36 @@ test_iconbar_modes(void)
 	printf("  PASS: test_iconbar_modes\n");
 }
 
+/* Test: a line taken out of the init is back to its default on reload */
+static void
+test_reload_removed_lines(void)
+{
+	write_file(TEST_INIT,
+		"session.screen0.toolbar.tools: clock\n"
+		"session.screen0.strftimeFormat: XX\n"
+		"session.screen0.wallpaperColor: #ff0000\n"
+		"session.screen0.iconbar.alignment: Left\n"
+		"session.xkb.layout: br\n"
+		"session.keyFile: /somewhere/keys\n");
+	struct wm_config *c = config_create();
+	config_load(c, TEST_INIT);
+	assert(strcmp(c->toolbar_tools, "clock") == 0);
+	assert(strcmp(c->keys_file, "/somewhere/keys") == 0);
+
+	write_file(TEST_INIT, "session.screen0.workspaces: 2\n");
+	config_load(c, TEST_INIT);
+	struct wm_config *d = config_create();
+	assert(strcmp(c->toolbar_tools, d->toolbar_tools) == 0);
+	assert(strcmp(c->clock_format, d->clock_format) == 0);
+	assert(strcmp(c->keys_file, "/somewhere/keys") != 0);
+	assert(!c->wallpaper_color && !c->xkb_layout);
+	assert(c->iconbar_alignment == d->iconbar_alignment);
+
+	config_destroy(d);
+	config_destroy(c);
+	printf("  PASS: test_reload_removed_lines\n");
+}
+
 /* Test: config_reload re-reads file */
 static void
 test_reload(void)
@@ -2099,6 +2129,7 @@ main(void)
 	test_alpha_clamping();
 	test_iconbar_modes();
 	test_reload();
+	test_reload_removed_lines();
 	test_phase5b_config_options();
 	test_fluxbox_init_keys();
 	test_set_resource();
