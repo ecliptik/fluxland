@@ -493,7 +493,8 @@ handle_key(struct wl_listener *listener, void *data)
 				    WLR_MODIFIER_SHIFT)) ==
 				    (WLR_MODIFIER_LOGO |
 				    WLR_MODIFIER_SHIFT) &&
-				    syms[i] == XKB_KEY_e) {
+				    (syms[i] == XKB_KEY_e ||
+				    syms[i] == XKB_KEY_E)) {
 					wl_display_terminate(
 						server->wl_display);
 					handled = true;
