@@ -656,6 +656,11 @@ wm_slit_destroy(struct wm_slit *slit)
 	/* Remove all clients */
 	struct wm_slit_client *client, *tmp;
 	wl_list_for_each_safe(client, tmp, &slit->clients, link) {
+		/* The view is still there: its tree outlives the slit's */
+		if (client->type == WM_SLIT_CLIENT_NATIVE &&
+		    client->scene_tree && slit->scene_tree)
+			wlr_scene_node_reparent(&client->scene_tree->node,
+				slit->scene_tree->node.parent);
 		wm_slit_remove_client(client);
 	}
 
@@ -776,7 +781,18 @@ wm_slit_add_native_client(struct wm_slit *slit,
 		return NULL;
 	}
 
-	struct wm_slit_client *client = calloc(1, sizeof(*client));
+	/* Unmapped and mapped again: in the place it had */
+	struct wm_slit_client *client;
+	wl_list_for_each(client, &slit->clients, link) {
+		if (client->type != WM_SLIT_CLIENT_NATIVE ||
+		    client->xdg_toplevel != toplevel)
+			continue;
+		client->mapped = true;
+		wm_slit_reconfigure(slit);
+		return client;
+	}
+
+	client = calloc(1, sizeof(*client));
 	if (!client) {
 		return NULL;
 	}
@@ -875,7 +891,9 @@ wm_slit_remove_client(struct wm_slit_client *client)
 		wl_list_remove(&client->native_destroy.link);
 	}
 
-	if (client->scene_tree) {
+	/* A native client's tree is its view's, which destroys it (and has,
+	 * when this is because the window is gone) */
+	if (client->scene_tree && client->type != WM_SLIT_CLIENT_NATIVE) {
 		wlr_scene_node_destroy(&client->scene_tree->node);
 	}
 

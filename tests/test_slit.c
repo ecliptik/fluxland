@@ -2344,6 +2344,42 @@ test_slit_client_withdrawn_and_back(void)
 	printf("  PASS: slit_client_withdrawn_and_back\n");
 }
 
+/* A docked Wayland window: its scene tree is its view's to destroy */
+static void
+test_slit_native_client(void)
+{
+	reset_globals();
+	setup_test_server();
+	struct wm_slit *slit = wm_slit_create(&test_server);
+	g_arrange_slit = slit;
+
+	struct wlr_surface ws;
+	wl_signal_init(&ws.events.commit);
+	wl_signal_init(&ws.events.unmap);
+	struct wlr_xdg_surface xdg = { .surface = &ws };
+	struct wlr_xdg_toplevel tl = { .base = &xdg };
+	wl_signal_init(&tl.events.destroy);
+	struct wlr_scene_tree tree = {0};
+
+	struct wm_slit_client *client =
+		wm_slit_add_native_client(slit, &tl, &tree);
+	assert(client && client->mapped && slit->client_count == 1);
+
+	/* Unmapped and mapped again: still one client */
+	handle_native_slit_client_unmap(&client->native_unmap, NULL);
+	assert(!client->mapped);
+	assert(wm_slit_add_native_client(slit, &tl, &tree) == client);
+	assert(client->mapped && slit->client_count == 1);
+
+	int destroyed = g_scene_node_destroy_count;
+	handle_native_slit_client_destroy(&client->native_destroy, NULL);
+	assert(slit->client_count == 0);
+	assert(g_scene_node_destroy_count == destroyed);
+
+	wm_slit_destroy(slit);
+	printf("  PASS: slit_native_client\n");
+}
+
 static void
 test_slit_client_destroy_basic(void)
 {
@@ -2613,6 +2649,7 @@ main(void)
 	test_slit_client_map_with_alpha();
 	test_slit_client_unmap_basic();
 	test_slit_client_withdrawn_and_back();
+	test_slit_native_client();
 	test_slit_client_destroy_basic();
 	test_slit_client_configure_basic();
 	test_slit_client_configure_while_mapped();

@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A stylus tap on a panel crashed, taking the panel for a window
 - An X11 dockapp that hides its window crashed the compositor; it goes back
   to its place in the slit when it shows it again
+- Closing a Wayland window docked in the slit (`[Dock] {yes}`) crashed
 
 ## [2.0.1] - 2026-12-26
 
