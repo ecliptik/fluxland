@@ -11,7 +11,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +27,7 @@
 
 #define IPC_READ_BUF_INITIAL 1024
 #define IPC_READ_BUF_MAX     (64 * 1024)
+#define IPC_WRITE_BUF_MAX    (1024 * 1024)
 #define IPC_MAX_CLIENTS      128
 
 static void
@@ -37,6 +38,7 @@ ipc_client_destroy(struct wm_ipc_client *client)
 	wl_list_remove(&client->link);
 	client->ipc->client_count--;
 	free(client->read_buf);
+	free(client->out_buf);
 	free(client);
 }
 
@@ -48,44 +50,108 @@ ipc_client_destroy(struct wm_ipc_client *client)
 static void
 ipc_client_drop(struct wm_ipc_client *client)
 {
+	client->dropped = true;
 	client->subscribed_events = 0;
+	client->out_len = 0;
 	shutdown(client->fd, SHUT_RDWR);
 }
 
+/* Write what the socket takes now. False on a write error. */
 static bool
-ipc_send(int fd, const char *data, size_t len)
+ipc_write(int fd, const char *data, size_t len, size_t *sent)
 {
-	size_t sent = 0;
-	int eagain_retries = 0;
-	while (sent < len) {
-		ssize_t n = write(fd, data + sent, len - sent);
+	*sent = 0;
+	while (*sent < len) {
+		ssize_t n = write(fd, data + *sent, len - *sent);
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
-			if (errno == EAGAIN || errno == EWOULDBLOCK) {
-				if (++eagain_retries > 100)
-					return false; /* client not draining */
-				struct pollfd pfd = {
-					.fd = fd, .events = POLLOUT
-				};
-				poll(&pfd, 1, 50); /* wait up to 50ms */
-				continue;
-			}
-			return false;
+			return errno == EAGAIN || errno == EWOULDBLOCK;
 		}
-		eagain_retries = 0;
-		sent += (size_t)n;
+		*sent += (size_t)n;
 	}
 	return true;
+}
+
+/* Wait for commands (until the last one), and for room if output is left */
+static void
+ipc_client_update_mask(struct wm_ipc_client *client)
+{
+	uint32_t mask = WL_EVENT_HANGUP;
+	if (!client->closing)
+		mask |= WL_EVENT_READABLE;
+	if (client->out_len > 0)
+		mask |= WL_EVENT_WRITABLE;
+	wl_event_source_fd_update(client->event_source, mask);
+}
+
+/*
+ * Send, never waiting for the client: what the socket does not take now is
+ * kept until it does. A client that lets too much pile up is dropped.
+ */
+static bool
+ipc_send(struct wm_ipc_client *client, const char *data, size_t len)
+{
+	if (client->dropped)
+		return false;
+
+	size_t sent = 0;
+	if (client->out_len == 0 && !ipc_write(client->fd, data, len, &sent))
+		goto drop;
+	data += sent;
+	len -= sent;
+	if (len == 0)
+		return true;
+
+	size_t need = client->out_len + len;
+	if (need > IPC_WRITE_BUF_MAX) {
+		wlr_log(WLR_ERROR, "IPC client does not read, dropping it "
+			"(fd %d)", client->fd);
+		goto drop;
+	}
+	if (need > client->out_cap) {
+		size_t cap = client->out_cap ? client->out_cap : 4096;
+		while (cap < need)
+			cap *= 2;
+		char *buf = realloc(client->out_buf, cap);
+		if (!buf)
+			goto drop;
+		client->out_buf = buf;
+		client->out_cap = cap;
+	}
+	memcpy(client->out_buf + client->out_len, data, len);
+	client->out_len = need;
+	ipc_client_update_mask(client);
+	return true;
+
+drop:
+	ipc_client_drop(client);
+	ipc_client_update_mask(client);
+	return false;
+}
+
+/* The socket has room again */
+static void
+ipc_flush(struct wm_ipc_client *client)
+{
+	size_t sent;
+	if (!ipc_write(client->fd, client->out_buf, client->out_len, &sent)) {
+		ipc_client_drop(client);
+	} else {
+		client->out_len -= sent;
+		memmove(client->out_buf, client->out_buf + sent,
+			client->out_len);
+	}
+	ipc_client_update_mask(client);
 }
 
 static void
 ipc_send_response(struct wm_ipc_client *client, const char *json)
 {
 	size_t len = strlen(json);
-	ipc_send(client->fd, json, len);
+	ipc_send(client, json, len);
 	if (len == 0 || json[len - 1] != '\n') {
-		ipc_send(client->fd, "\n", 1);
+		ipc_send(client, "\n", 1);
 	}
 }
 
@@ -100,9 +166,18 @@ process_line(struct wm_ipc_client *client, const char *line)
 }
 
 static int
-handle_client_readable(int fd, uint32_t mask, void *data)
+handle_client_event(int fd, uint32_t mask, void *data)
 {
 	struct wm_ipc_client *client = data;
+
+	if ((mask & WL_EVENT_WRITABLE) && client->out_len > 0)
+		ipc_flush(client);
+	if (client->closing) {
+		if (client->out_len == 0 ||
+		    (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)))
+			ipc_client_destroy(client);
+		return 0;
+	}
 
 	/* A client may send its commands and close at once: read them first,
 	 * until the read below finds the end */
@@ -139,6 +214,13 @@ handle_client_readable(int fd, uint32_t mask, void *data)
 	if (n <= 0) {
 		if (n < 0 && (errno == EINTR || errno == EAGAIN))
 			return 0;
+		if (n == 0 && client->out_len > 0) {
+			/* It may still be reading the answers */
+			client->closing = true;
+			client->subscribed_events = 0;
+			ipc_client_update_mask(client);
+			return 0;
+		}
 		wlr_log(WLR_DEBUG, "IPC client closed (fd %d)", fd);
 		ipc_client_destroy(client);
 		return 0;
@@ -226,7 +308,7 @@ handle_new_connection(int fd, uint32_t mask, void *data)
 		wl_display_get_event_loop(ipc->server->wl_display);
 	client->event_source = wl_event_loop_add_fd(loop, client_fd,
 		WL_EVENT_READABLE | WL_EVENT_HANGUP,
-		handle_client_readable, client);
+		handle_client_event, client);
 
 	wl_list_insert(&ipc->clients, &client->link);
 	ipc->client_count++;
@@ -487,10 +569,9 @@ wm_ipc_broadcast_event(struct wm_ipc_server *ipc,
 	wl_list_for_each_safe(client, tmp, &ipc->clients, link) {
 		if (client->subscribed_events & event) {
 			size_t len = strlen(json_event);
-			if (!ipc_send(client->fd, json_event, len) ||
-			    ((len == 0 || json_event[len - 1] != '\n') &&
-			     !ipc_send(client->fd, "\n", 1)))
-				ipc_client_drop(client);
+			ipc_send(client, json_event, len);
+			if (len == 0 || json_event[len - 1] != '\n')
+				ipc_send(client, "\n", 1);
 		}
 	}
 }

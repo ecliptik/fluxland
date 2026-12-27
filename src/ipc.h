@@ -47,6 +47,12 @@ struct wm_ipc_client {
 	char *read_buf;
 	size_t read_len;
 	size_t read_cap;
+	/* Output the socket would not take yet */
+	char *out_buf;
+	size_t out_len;
+	size_t out_cap;
+	bool closing;	/* sent its last command: goes once out_buf is sent */
+	bool dropped;	/* gets no more output, see ipc_client_drop() */
 };
 
 /* Rate limiting for high-frequency IPC event broadcasts */

@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commands run no longer crashes the compositor.
 - IPC commands from a client that sends them and closes at once are now
   run; they used to be lost.
+- An IPC client that does not read its answers or events no longer freezes
+  the desktop for seconds: they wait for it, up to 1 MiB, after which it is
+  disconnected.
 
 ## [2.0.1] - 2026-12-26
 

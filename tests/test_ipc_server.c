@@ -144,6 +144,16 @@ wl_event_source_remove(struct wl_event_source *source)
 	return 0;
 }
 
+static uint32_t g_last_fd_mask;
+
+static int
+wl_event_source_fd_update(struct wl_event_source *source, uint32_t mask)
+{
+	(void)source;
+	g_last_fd_mask = mask;
+	return 0;
+}
+
 /* --- wlr_log no-op --- */
 #define wlr_log(verb, fmt, ...) ((void)0)
 #define WLR_ERROR 1
@@ -185,6 +195,11 @@ struct wm_ipc_client {
 	char *read_buf;
 	size_t read_len;
 	size_t read_cap;
+	char *out_buf;
+	size_t out_len;
+	size_t out_cap;
+	bool closing;
+	bool dropped;
 };
 
 struct wm_ipc_server {
@@ -317,7 +332,8 @@ test_ipc_send_basic(void)
 	create_test_pipe();
 
 	const char *msg = "hello world";
-	bool ok = ipc_send(g_pipe_fds[1], msg, strlen(msg));
+	struct wm_ipc_client client = { .fd = g_pipe_fds[1] };
+	bool ok = ipc_send(&client, msg, strlen(msg));
 	assert(ok);
 
 	size_t len;
@@ -335,7 +351,8 @@ test_ipc_send_empty(void)
 {
 	create_test_pipe();
 
-	bool ok = ipc_send(g_pipe_fds[1], "", 0);
+	struct wm_ipc_client client = { .fd = g_pipe_fds[1] };
+	bool ok = ipc_send(&client, "", 0);
 	assert(ok);
 
 	size_t len;
@@ -350,7 +367,8 @@ test_ipc_send_empty(void)
 static void
 test_ipc_send_bad_fd(void)
 {
-	bool ok = ipc_send(-1, "test", 4);
+	struct wm_ipc_client client = { .fd = -1 };
+	bool ok = ipc_send(&client, "test", 4);
 	assert(!ok);
 
 	printf("  PASS: test_ipc_send_bad_fd\n");
@@ -702,7 +720,7 @@ test_handle_client_readable_lines(void)
 	client->fd = output_fd;
 
 	/* Call the handler with the readable fd */
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Both lines should have been processed */
 	assert(g_handle_command_count == 2);
@@ -757,7 +775,7 @@ test_handle_client_readable_partial(void)
 	ssize_t w = write(input_pipe[1], partial, strlen(partial));
 	assert(w == (ssize_t)strlen(partial));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* No complete line => no command processed */
 	assert(g_handle_command_count == 0);
@@ -769,7 +787,7 @@ test_handle_client_readable_partial(void)
 	w = write(input_pipe[1], rest, strlen(rest));
 	assert(w == (ssize_t)strlen(rest));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Now the complete line should have been processed */
 	assert(g_handle_command_count == 1);
@@ -802,7 +820,7 @@ test_handle_client_readable_hangup(void)
 		g_pipe_fds[1], 0);
 	assert(ipc.client_count == 1);
 
-	handle_client_readable(g_pipe_fds[1], WL_EVENT_HANGUP, client);
+	handle_client_event(g_pipe_fds[1], WL_EVENT_HANGUP, client);
 
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
@@ -832,13 +850,79 @@ test_commands_before_hangup_run(void)
 	close(sv[1]);
 
 	uint32_t mask = WL_EVENT_READABLE | WL_EVENT_HANGUP;
-	handle_client_readable(sv[0], mask, client);
+	handle_client_event(sv[0], mask, client);
 	assert(g_handle_command_count == 2);
 	assert(ipc.client_count == 1);
-	handle_client_readable(sv[0], mask, client);
+	handle_client_event(sv[0], mask, client);
 	assert(ipc.client_count == 0);
 
 	printf("  PASS: test_commands_before_hangup_run\n");
+}
+
+static size_t
+drain(int fd)
+{
+	char buf[65536];
+	size_t total = 0;
+	ssize_t n;
+	while ((n = read(fd, buf, sizeof(buf))) > 0)
+		total += (size_t)n;
+	return total;
+}
+
+/* Output that does not fit in the socket waits, without blocking, and a
+ * client that only closed its sending side still gets all of it */
+static void
+test_output_is_queued(void)
+{
+	reset_globals();
+	int sv[2];
+	assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0);
+
+	struct wm_ipc_server ipc;
+	memset(&ipc, 0, sizeof(ipc));
+	ipc.server = &test_server;
+	wl_list_init(&ipc.clients);
+	struct wm_ipc_client *client = make_test_client(&ipc, sv[0], 0);
+
+	size_t len = 700 * 1024;
+	char *big = malloc(len);
+	assert(big);
+	memset(big, 'x', len);
+	assert(ipc_send(client, big, len));
+	assert(client->out_len > 0);
+	assert(g_last_fd_mask & WL_EVENT_WRITABLE);
+
+	shutdown(sv[1], SHUT_WR);
+	handle_client_event(sv[0], WL_EVENT_READABLE, client);
+	assert(ipc.client_count == 1);
+	assert(!(g_last_fd_mask & WL_EVENT_READABLE));
+
+	size_t got = 0;
+	for (int i = 0; i < 1000 && ipc.client_count; i++) {
+		got += drain(sv[1]);
+		handle_client_event(sv[0], WL_EVENT_WRITABLE, client);
+	}
+	got += drain(sv[1]);
+	assert(ipc.client_count == 0);
+	assert(got == len);
+
+	/* One that never reads is dropped at the limit */
+	close(sv[1]);
+	assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0);
+	client = make_test_client(&ipc, sv[0], WM_IPC_EVENT_WORKSPACE);
+	assert(ipc_send(client, big, len));
+	assert(ipc_send(client, big, len / 2));
+	assert(!ipc_send(client, big, len));
+	assert(client->dropped && client->subscribed_events == 0);
+	assert(ipc.client_count == 1);
+	handle_client_event(sv[0], WL_EVENT_READABLE | WL_EVENT_HANGUP,
+		client);
+	assert(ipc.client_count == 0);
+
+	close(sv[1]);
+	free(big);
+	printf("  PASS: test_output_is_queued\n");
 }
 
 /* Test 17: handle_client_readable buffer growth */
@@ -884,7 +968,7 @@ test_handle_client_readable_buffer_growth(void)
 	ssize_t w = write(input_pipe[1], data, strlen(data));
 	assert(w == (ssize_t)strlen(data));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Buffer should have grown */
 	assert(client->read_cap > 16);
@@ -1263,7 +1347,7 @@ test_handle_client_readable_error(void)
 		g_pipe_fds[1], 0);
 	assert(ipc.client_count == 1);
 
-	handle_client_readable(g_pipe_fds[1], WL_EVENT_ERROR, client);
+	handle_client_event(g_pipe_fds[1], WL_EVENT_ERROR, client);
 
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
@@ -1321,7 +1405,7 @@ test_handle_client_readable_overflow(void)
 	ssize_t w = write(input_pipe[1], data, strlen(data));
 	assert(w == (ssize_t)strlen(data));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Client should have been destroyed due to overflow */
 	assert(ipc.client_count == 0);
@@ -1780,7 +1864,7 @@ test_broadcast_drops_client_on_send_failure(void)
 
 	assert(ipc.client_count == 1);
 	assert(client->subscribed_events == 0);
-	handle_client_readable(-1, WL_EVENT_HANGUP, client);
+	handle_client_event(-1, WL_EVENT_HANGUP, client);
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
 
@@ -1859,7 +1943,7 @@ test_handle_client_readable_cap_clamp(void)
 	ssize_t w = write(input_pipe[1], data, strlen(data));
 	assert(w == (ssize_t)strlen(data));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Buffer should have grown to exactly IPC_READ_BUF_MAX (clamped) */
 	assert(client->read_cap == IPC_READ_BUF_MAX);
@@ -1883,7 +1967,8 @@ test_ipc_send_zero_length(void)
 {
 	create_test_pipe();
 
-	bool ok = ipc_send(g_pipe_fds[1], "ignored", 0);
+	struct wm_ipc_client client = { .fd = g_pipe_fds[1] };
+	bool ok = ipc_send(&client, "ignored", 0);
 	assert(ok);
 
 	size_t len;
@@ -1968,7 +2053,7 @@ test_handle_client_readable_eof(void)
 	close(input_pipe[1]);
 
 	assert(ipc.client_count == 1);
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
 
@@ -2013,6 +2098,7 @@ main(void)
 	test_handle_client_readable_partial();
 	test_handle_client_readable_hangup();
 	test_commands_before_hangup_run();
+	test_output_is_queued();
 	test_handle_client_readable_buffer_growth();
 	test_throttle_independent_events();
 	test_broadcast_throttled();
