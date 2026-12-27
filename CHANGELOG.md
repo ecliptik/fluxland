@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lock screen. Now it gets it when the screen is unlocked
 - With a window fullscreen, every focus change read the wrong memory while
   looking for panels that want the keyboard
+- A launcher or panel that asks for the keyboard no longer takes it from the
+  lock screen, nor gives it to a window when it closes
 
 ## [2.0.1] - 2026-12-26
 

@@ -154,6 +154,10 @@ layer_surface_from_node(struct wm_server *server, struct wlr_scene_node *node)
 bool
 wm_layer_shell_focus_if_requested(struct wm_server *server)
 {
+	/* The lock surface has the keyboard; asked again when unlocked */
+	if (wm_session_is_locked(server))
+		return false;
+
 	struct wlr_scene_tree *layers[] = {
 		server->layer_overlay,
 		server->layer_top,
@@ -221,6 +225,8 @@ wm_layer_shell_exclusive_surface(struct wm_server *server)
 static void
 restore_window_focus(struct wm_server *server)
 {
+	if (wm_session_is_locked(server))
+		return;
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
 	struct wlr_surface *surface = server->focused_view ?
 		wm_view_surface(server->focused_view) : NULL;
@@ -239,7 +245,7 @@ void
 wm_layer_shell_focus_on_click(struct wm_server *server,
 	struct wlr_surface *surface)
 {
-	if (!surface)
+	if (!surface || wm_session_is_locked(server))
 		return;
 	struct wlr_layer_surface_v1 *ls =
 		wlr_layer_surface_v1_try_from_wlr_surface(
