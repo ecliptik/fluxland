@@ -82,6 +82,15 @@ view_dims(struct wm_view *view, int *w, int *h)
 	*h = geo.height > 0 ? geo.height : 200;
 }
 
+/* Does v take up room where view is being placed? Not minimized, in the
+ * slit, or gone from the screen */
+static bool
+in_the_way(struct wm_view *v, struct wm_view *view)
+{
+	return v != view && v->mapped && !v->docked && !v->minimized &&
+		(v->workspace == view->workspace || v->sticky);
+}
+
 /*
  * Check whether placing a window at (x, y) with size (w, h) would
  * overlap any existing visible view on the same workspace.
@@ -92,9 +101,7 @@ overlaps_any(struct wm_server *server, struct wm_view *skip,
 {
 	struct wm_view *v;
 	wl_list_for_each(v, &server->views, link) {
-		if (v == skip)
-			continue;
-		if (v->workspace != skip->workspace && !v->sticky)
+		if (!in_the_way(v, skip))
 			continue;
 
 		struct wlr_box vbox;
@@ -120,9 +127,7 @@ overlap_area(struct wm_server *server, struct wm_view *skip,
 	int total = 0;
 	struct wm_view *v;
 	wl_list_for_each(v, &server->views, link) {
-		if (v == skip)
-			continue;
-		if (v->workspace != skip->workspace && !v->sticky)
+		if (!in_the_way(v, skip))
 			continue;
 
 		struct wlr_box vbox;
