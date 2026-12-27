@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-27
+
 ### Fixed
 - X11 windows that ask to stay above or below the others
   (`_NET_WM_STATE_ABOVE`, `_NET_WM_STATE_BELOW`) or to be left out of the
