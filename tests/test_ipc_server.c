@@ -12,6 +12,7 @@
 #include <assert.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -809,6 +810,35 @@ test_handle_client_readable_hangup(void)
 	close(g_pipe_fds[0]);
 
 	printf("  PASS: test_handle_client_readable_hangup\n");
+}
+
+/* A client that sends its commands and closes at once has them run */
+static void
+test_commands_before_hangup_run(void)
+{
+	reset_globals();
+	int sv[2];
+	assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0);
+
+	struct wm_ipc_server ipc;
+	memset(&ipc, 0, sizeof(ipc));
+	ipc.server = &test_server;
+	wl_list_init(&ipc.clients);
+	struct wm_ipc_client *client = make_test_client(&ipc, sv[0], 0);
+
+	signal(SIGPIPE, SIG_IGN);
+	const char *cmds = "{\"command\":\"a\"}\n{\"command\":\"b\"}\n";
+	assert(write(sv[1], cmds, strlen(cmds)) == (ssize_t)strlen(cmds));
+	close(sv[1]);
+
+	uint32_t mask = WL_EVENT_READABLE | WL_EVENT_HANGUP;
+	handle_client_readable(sv[0], mask, client);
+	assert(g_handle_command_count == 2);
+	assert(ipc.client_count == 1);
+	handle_client_readable(sv[0], mask, client);
+	assert(ipc.client_count == 0);
+
+	printf("  PASS: test_commands_before_hangup_run\n");
 }
 
 /* Test 17: handle_client_readable buffer growth */
@@ -1982,6 +2012,7 @@ main(void)
 	test_handle_client_readable_lines();
 	test_handle_client_readable_partial();
 	test_handle_client_readable_hangup();
+	test_commands_before_hangup_run();
 	test_handle_client_readable_buffer_growth();
 	test_throttle_independent_events();
 	test_broadcast_throttled();

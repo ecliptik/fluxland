@@ -104,9 +104,14 @@ handle_client_readable(int fd, uint32_t mask, void *data)
 {
 	struct wm_ipc_client *client = data;
 
-	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
-		wlr_log(WLR_DEBUG, "IPC client disconnected (fd %d)", fd);
-		ipc_client_destroy(client);
+	/* A client may send its commands and close at once: read them first,
+	 * until the read below finds the end */
+	if (!(mask & WL_EVENT_READABLE)) {
+		if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+			wlr_log(WLR_DEBUG, "IPC client disconnected (fd %d)",
+				fd);
+			ipc_client_destroy(client);
+		}
 		return 0;
 	}
 

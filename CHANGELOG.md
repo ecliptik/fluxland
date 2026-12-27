@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer crashes.
 - An IPC client that subscribes to events and stops reading while its own
   commands run no longer crashes the compositor.
+- IPC commands from a client that sends them and closes at once are now
+  run; they used to be lost.
 
 ## [2.0.1] - 2026-12-26
 
