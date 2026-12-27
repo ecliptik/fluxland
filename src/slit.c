@@ -287,10 +287,67 @@ slit_load_slitlist(struct wm_slit *slit, const char *path)
 	wlr_log(WLR_INFO, "slit: loaded slitlist with %d entries", i);
 }
 
+/*
+ * The docked clients take their places in the list, which keeps the names
+ * of the ones that aren't here (now): a client with no line of its own is
+ * put after the one it follows in the slit. True when the list changed.
+ */
+static bool
+slit_merge_slitlist(struct wm_slit *slit)
+{
+	int max = slit->slitlist_count;
+	struct wm_slit_client *client;
+	wl_list_for_each(client, &slit->clients, link)
+		max++;
+	if (max == 0)
+		return false;
+	char **list = calloc(max, sizeof(*list));
+	bool *used = calloc(max, sizeof(*used));
+	if (!list || !used) {
+		free(list);
+		free(used);
+		return false;
+	}
+	int count = slit->slitlist_count, prev = -1;
+	if (count > 0)
+		memcpy(list, slit->slitlist, count * sizeof(*list));
+
+	bool changed = false;
+	wl_list_for_each(client, &slit->clients, link) {
+		const char *name = slit_client_name(client);
+		if (!name || !*name)
+			continue;
+		int i = 0;
+		while (i < count && (used[i] || strcmp(list[i], name) != 0))
+			i++;
+		if (i == count) {
+			char *copy = strdup(name);
+			if (!copy)
+				break;
+			i = prev + 1;
+			memmove(&list[i + 1], &list[i],
+				(count - i) * sizeof(*list));
+			memmove(&used[i + 1], &used[i],
+				(count - i) * sizeof(*used));
+			list[i] = copy;
+			count++;
+			changed = true;
+		}
+		used[i] = true;
+		prev = i;
+	}
+	free(used);
+	free(slit->slitlist);
+	slit->slitlist = list;
+	slit->slitlist_count = count;
+	return changed;
+}
+
+/* Remember the order of the clients, for the next time they start */
 static void
 slit_save_slitlist(struct wm_slit *slit, const char *path)
 {
-	if (!path)
+	if (!path || !slit_merge_slitlist(slit))
 		return;
 
 	FILE *fp = fopen_config(path, "w");
@@ -300,13 +357,8 @@ slit_save_slitlist(struct wm_slit *slit, const char *path)
 		return;
 	}
 
-	struct wm_slit_client *client;
-	wl_list_for_each(client, &slit->clients, link) {
-		const char *name = slit_client_name(client);
-		if (name) {
-			fprintf(fp, "%s\n", name);
-		}
-	}
+	for (int i = 0; i < slit->slitlist_count; i++)
+		fprintf(fp, "%s\n", slit->slitlist[i]);
 
 	fclose(fp);
 }
@@ -645,12 +697,6 @@ wm_slit_destroy(struct wm_slit *slit)
 		return;
 	}
 
-	/* Save slitlist before destroying */
-	if (slit->server->config && slit->server->config->slitlist_file &&
-	    slit->client_count > 0) {
-		slit_save_slitlist(slit,
-			slit->server->config->slitlist_file);
-	}
 	slit_free_slitlist(slit);
 
 	/* Remove all clients */
@@ -735,11 +781,8 @@ wm_slit_add_client(struct wm_slit *slit, void *surface)
 
 	slit->client_count++;
 
-	/* Save updated slitlist */
-	if (slit->server->config && slit->server->config->slitlist_file) {
-		slit_save_slitlist(slit,
-			slit->server->config->slitlist_file);
-	}
+	if (slit->server->config)
+		slit_save_slitlist(slit, slit->server->config->slitlist_file);
 
 	wlr_log(WLR_INFO, "slit: added client (total %d)",
 		slit->client_count);
@@ -851,11 +894,8 @@ wm_slit_add_native_client(struct wm_slit *slit,
 			slit_set_buffer_opacity, &opacity);
 	}
 
-	/* Save updated slitlist */
-	if (slit->server->config && slit->server->config->slitlist_file) {
-		slit_save_slitlist(slit,
-			slit->server->config->slitlist_file);
-	}
+	if (slit->server->config)
+		slit_save_slitlist(slit, slit->server->config->slitlist_file);
 
 	wlr_log(WLR_INFO, "slit: added native client '%s' (%dx%d, total %d)",
 		toplevel->app_id ? toplevel->app_id : "(null)",
@@ -900,12 +940,6 @@ wm_slit_remove_client(struct wm_slit_client *client)
 	wl_list_remove(&client->link);
 	slit->client_count--;
 	free(client);
-
-	/* Save updated slitlist */
-	if (slit->server->config && slit->server->config->slitlist_file) {
-		slit_save_slitlist(slit,
-			slit->server->config->slitlist_file);
-	}
 
 	wm_slit_reconfigure(slit);
 }

@@ -1120,8 +1120,45 @@ test_slit_save_slitlist(void)
 	assert(strcmp(line, "DockApp2") == 0);
 
 	fclose(fp);
+	slit_free_slitlist(&slit);
 	unlink(tmppath);
 	printf("  PASS: slit_save_slitlist\n");
+}
+
+/* The names of dockapps that aren't running keep their places */
+static void
+test_slit_save_slitlist_keeps_absent(void)
+{
+	char tmppath[] = "/tmp/fluxland-test-slitlist-XXXXXX";
+	int fd = mkstemp(tmppath);
+	assert(fd >= 0);
+	assert(write(fd, "One\nTwo\nThree\nTwo\n", 18) == 18);
+	close(fd);
+
+	struct wm_slit slit;
+	memset(&slit, 0, sizeof(slit));
+	wl_list_init(&slit.clients);
+	slit_load_slitlist(&slit, tmppath);
+
+	struct wlr_xwayland_surface xs1 = {.class = "Two"};
+	struct wlr_xwayland_surface xs2 = {.class = "New"};
+	struct wm_slit_client c1 = {.slit = &slit, .xsurface = &xs1};
+	struct wm_slit_client c2 = {.slit = &slit, .xsurface = &xs2};
+	wl_list_insert(slit.clients.prev, &c1.link);
+	slit_save_slitlist(&slit, tmppath);
+	assert(slit.slitlist_count == 4);
+	wl_list_insert(slit.clients.prev, &c2.link);
+	slit_save_slitlist(&slit, tmppath);
+	slit_free_slitlist(&slit);
+
+	char text[64];
+	FILE *fp = fopen(tmppath, "r");
+	size_t n = fread(text, 1, sizeof(text) - 1, fp);
+	text[n] = '\0';
+	fclose(fp);
+	assert(strcmp(text, "One\nTwo\nNew\nThree\nTwo\n") == 0);
+	unlink(tmppath);
+	printf("  PASS: slit_save_slitlist_keeps_absent\n");
 }
 
 static void
@@ -2574,6 +2611,7 @@ main(void)
 	test_slit_load_slitlist_null_path();
 	test_slit_load_slitlist_nonexistent();
 	test_slit_save_slitlist();
+	test_slit_save_slitlist_keeps_absent();
 	test_slit_save_slitlist_null_path();
 
 	/* slit_apply_alpha */
