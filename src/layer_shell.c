@@ -133,6 +133,21 @@ wm_layer_shell_output_destroyed(struct wm_server *server,
 }
 
 /*
+ * The layer surface whose scene tree this is, or NULL: a layer's tree also
+ * holds fullscreen windows (whose data is their wm_view), popups, icons.
+ */
+static struct wlr_layer_surface_v1 *
+layer_surface_from_node(struct wm_server *server, struct wlr_scene_node *node)
+{
+	struct wm_layer_surface *ls;
+	wl_list_for_each(ls, &server->layer_surfaces, link) {
+		if (ls->scene && &ls->scene->tree->node == node)
+			return ls->layer_surface;
+	}
+	return NULL;
+}
+
+/*
  * Focus the topmost layer surface that wants keyboard interactivity.
  * Overlay and top layers are checked first (lock screens, panels).
  */
@@ -147,19 +162,9 @@ wm_layer_shell_focus_if_requested(struct wm_server *server)
 	for (int i = 0; i < 2; i++) {
 		struct wlr_scene_node *node;
 		wl_list_for_each_reverse(node, &layers[i]->children, link) {
-			struct wlr_scene_tree *tree;
-			struct wlr_scene_layer_surface_v1 *scene_layer;
-
-			if (node->type != WLR_SCENE_NODE_TREE)
-				continue;
-			tree = wl_container_of(node, tree, node);
-			scene_layer = tree->node.data;
-			if (!scene_layer)
-				continue;
-
 			struct wlr_layer_surface_v1 *lsurface =
-				scene_layer->layer_surface;
-			if (!lsurface->surface->mapped)
+				layer_surface_from_node(server, node);
+			if (!lsurface || !lsurface->surface->mapped)
 				continue;
 
 			enum zwlr_layer_surface_v1_keyboard_interactivity ki =
@@ -201,15 +206,9 @@ wm_layer_shell_exclusive_surface(struct wm_server *server)
 	for (int i = 0; i < 2; i++) {
 		struct wlr_scene_node *node;
 		wl_list_for_each_reverse(node, &layers[i]->children, link) {
-			if (node->type != WLR_SCENE_NODE_TREE || !node->data)
-				continue;
-			struct wlr_scene_tree *tree =
-				wl_container_of(node, tree, node);
-			struct wlr_scene_layer_surface_v1 *scene_layer =
-				tree->node.data;
 			struct wlr_layer_surface_v1 *ls =
-				scene_layer->layer_surface;
-			if (ls->surface->mapped &&
+				layer_surface_from_node(server, node);
+			if (ls && ls->surface->mapped &&
 			    ls->current.keyboard_interactive ==
 			    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)
 				return ls->surface;

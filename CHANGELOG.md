@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With the screen locked, a window that opened (or the next one, when the
   focused window closed) got the keyboard, and with it what was typed into the
   lock screen. Now it gets it when the screen is unlocked
+- With a window fullscreen, every focus change read the wrong memory while
+  looking for panels that want the keyboard
 
 ## [2.0.1] - 2026-12-26
 
