@@ -380,7 +380,8 @@ wm_view_maximize_vert(struct wm_view *view)
 		return;
 	}
 
-	if (!wm_view_surface(view) || !view->scene_tree->node.enabled)
+	if (!wm_view_surface(view) || !view->scene_tree->node.enabled ||
+	    view->fullscreen)
 		return;
 
 	if (view->maximized_vert) {
@@ -415,7 +416,8 @@ wm_view_maximize_horiz(struct wm_view *view)
 		return;
 	}
 
-	if (!wm_view_surface(view) || !view->scene_tree->node.enabled)
+	if (!wm_view_surface(view) || !view->scene_tree->node.enabled ||
+	    view->fullscreen)
 		return;
 
 	if (view->maximized_horiz) {
@@ -451,7 +453,8 @@ wm_view_lhalf(struct wm_view *view)
 	if (!view)
 		return;
 
-	if (!wm_view_surface(view) || !view->scene_tree->node.enabled)
+	if (!wm_view_surface(view) || !view->scene_tree->node.enabled ||
+	    view->fullscreen)
 		return;
 
 	if (view->lhalf) {
@@ -488,7 +491,8 @@ wm_view_rhalf(struct wm_view *view)
 	if (!view)
 		return;
 
-	if (!wm_view_surface(view) || !view->scene_tree->node.enabled)
+	if (!wm_view_surface(view) || !view->scene_tree->node.enabled ||
+	    view->fullscreen)
 		return;
 
 	if (view->rhalf) {
