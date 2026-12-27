@@ -1691,6 +1691,11 @@ wm_toolbar_relayout(struct wm_toolbar *toolbar)
 
 	/* Re-read configuration values so reconfigure picks up changes */
 	if (config) {
+		/* The clock stops while hidden (clock_timer_cb) */
+		if (!toolbar->visible && config->toolbar_visible &&
+		    toolbar->clock_timer)
+			wl_event_source_timer_update(toolbar->clock_timer,
+				1000);
 		toolbar->visible = config->toolbar_visible;
 		toolbar->iconbar_mode = config->iconbar_mode;
 		set_iconbar_list(toolbar, config->iconbar_mode_spec);
