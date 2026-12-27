@@ -184,6 +184,93 @@ test_output_sizes(void)
 	printf("  PASS: test_output_sizes\n");
 }
 
+static void
+test_reload_draws_what_changed(void)
+{
+	setup();
+	/* No output yet: nothing to draw, but it is there to reload */
+	server.wallpaper = wm_wallpaper_create(&server);
+	assert(server.wallpaper && loads == 0);
+	add_output(0, 0, 640, 480);
+	wm_wallpaper_reload(server.wallpaper);
+	assert(loads == 1);
+	struct wlr_buffer *first = shown(0);
+	assert(first);
+
+	/* Nothing changed; the workspace shown stays */
+	wm_wallpaper_switch(server.wallpaper, 2);
+	wm_wallpaper_reload(server.wallpaper);
+	wm_wallpaper_reload(server.wallpaper);
+	assert(loads == 1 && shown(0) == first);
+
+	/* Another output, of another size */
+	add_output(1, 640, 800, 600);
+	wm_wallpaper_reload(server.wallpaper);
+	assert(loads == 2 && shown(0) == first && shown(1)->width == 800);
+
+	/* The mode, the colour and the file itself */
+	config.wallpaper_mode = WM_WALLPAPER_CENTER;
+	wm_wallpaper_reload(server.wallpaper);
+	assert(loads == 4);
+	config.wallpaper_color = "#102030";
+	wm_wallpaper_reload(server.wallpaper);
+	assert(loads == 6);
+	write_file("another one");
+	wm_wallpaper_reload(server.wallpaper);
+	assert(loads == 8);
+	wm_wallpaper_reload(server.wallpaper);
+	assert(loads == 8);
+
+	/* None at all any more */
+	config.wallpaper = NULL;
+	config.wallpaper_color = NULL;
+	wm_wallpaper_reload(server.wallpaper);
+	assert(!server.wallpaper && !shown(0));
+	teardown();
+	printf("  PASS: test_reload_draws_what_changed\n");
+}
+
+static void
+test_unplugged_and_back(void)
+{
+	setup();
+	add_output(0, 0, 640, 480);
+	server.wallpaper = wm_wallpaper_create(&server);
+	wl_list_remove(&outputs[0].link);
+	wm_wallpaper_reload(server.wallpaper);
+	assert(server.wallpaper && !shown(0));
+	wl_list_insert(&server.outputs, &outputs[0].link);
+	wm_wallpaper_reload(server.wallpaper);
+	assert(shown(0) && loads == 1);
+	teardown();
+	printf("  PASS: test_unplugged_and_back\n");
+}
+
+static void
+test_random_picks_again(void)
+{
+	/* background: random, one for each workspace and each reload */
+	setup();
+	add_output(0, 0, 640, 480);
+	char dir[] = "/tmp/test-wallpaper-dir-XXXXXX", image[64];
+	assert(mkdtemp(dir));
+	snprintf(image, sizeof(image), "%s/a", dir);
+	FILE *f = fopen(image, "w");
+	assert(f);
+	fclose(f);
+	config.wallpaper = NULL;
+	style.background = "random";
+	style.background_pixmap = dir;
+	server.wallpaper = wm_wallpaper_create(&server);
+	assert(loads == 4);
+	wm_wallpaper_reload(server.wallpaper);
+	assert(loads == 8);
+	unlink(image);
+	rmdir(dir);
+	teardown();
+	printf("  PASS: test_random_picks_again\n");
+}
+
 int
 main(void)
 {
@@ -194,6 +281,9 @@ main(void)
 	test_workspaces_share();
 	test_own_wallpaper();
 	test_output_sizes();
+	test_reload_draws_what_changed();
+	test_unplugged_and_back();
+	test_random_picks_again();
 	unlink(file);
 	printf("All wallpaper tests passed.\n");
 	return 0;

@@ -41,6 +41,8 @@ struct wm_wp_entry {
 struct wm_wp_image {
 	struct wl_list link; /* wm_wallpaper.images */
 	char *key; /* all that it is drawn from */
+	bool random; /* picked anew on each reload */
+	bool used; /* since the last (re)load */
 	struct wlr_buffer *buffer; /* NULL if it can't be drawn */
 };
 
@@ -543,6 +545,7 @@ get_wallpaper(struct wm_wallpaper *wp, int i, bool style_bg,
 	wl_list_for_each(image, &wp->images, link) {
 		if (key && image->key && strcmp(key, image->key) == 0) {
 			free(key);
+			image->used = true;
 			return image->buffer;
 		}
 	}
@@ -553,6 +556,8 @@ get_wallpaper(struct wm_wallpaper *wp, int i, bool style_bg,
 		return NULL;
 	}
 	image->key = key;
+	image->used = true;
+	image->random = style_bg && style_background_random(wp->server->style);
 	image->buffer = render_wallpaper(wp->server, i, style_bg, width,
 		height);
 	wl_list_insert(&wp->images, &image->link);
@@ -582,10 +587,36 @@ create_entry(struct wm_wallpaper *wp, int i, bool style_bg,
 	wp->entries[i].tree = tree;
 }
 
-/* --- Public API --- */
+/* Take over the images of the wallpaper being replaced */
+static void
+take_images(struct wm_wallpaper *wp, struct wm_wallpaper *old)
+{
+	struct wm_wp_image *image, *tmp;
+	wl_list_for_each_safe(image, tmp, &old->images, link) {
+		/* One that couldn't be drawn is worth another try */
+		if (image->random || !image->buffer)
+			continue;
+		wl_list_remove(&image->link);
+		wl_list_insert(&wp->images, &image->link);
+		image->used = false;
+	}
+}
 
-struct wm_wallpaper *
-wm_wallpaper_create(struct wm_server *server)
+/* Let go of the images that nothing shows */
+static void
+drop_unused_images(struct wm_wallpaper *wp)
+{
+	struct wm_wp_image *image, *tmp;
+	wl_list_for_each_safe(image, tmp, &wp->images, link) {
+		if (!image->used)
+			destroy_image(image);
+	}
+}
+
+/* The wallpaper as the configuration has it, with the images of the old
+ * one (NULL if none) that are still right */
+static struct wm_wallpaper *
+create_wallpaper(struct wm_server *server, struct wm_wallpaper *old)
 {
 	struct wm_config *config = server->config;
 	if (!config)
@@ -636,9 +667,9 @@ wm_wallpaper_create(struct wm_server *server)
 	}
 	wp->entry_count = count;
 
-	/* Where the outputs are */
+	/* Where the outputs are.  With none yet (starting up) there is
+	 * nothing to draw: the layout changes when one comes */
 	int outputs = wl_list_length(&server->outputs), n = 0;
-	struct wlr_box fallback = { .width = 1920, .height = 1080 };
 	struct wlr_box *boxes = calloc(outputs + 1, sizeof(*boxes));
 	struct wm_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
@@ -650,14 +681,27 @@ wm_wallpaper_create(struct wm_server *server)
 			n++;
 	}
 
+	if (old)
+		take_images(wp, old);
 	for (int i = 0; i < count; i++)
-		create_entry(wp, i, style_bg, n ? boxes : &fallback,
-			n ? n : 1);
+		create_entry(wp, i, style_bg, boxes, n);
 	free(boxes);
+	/* With no output left (the only monitor unplugged) keep them for
+	 * when it is back */
+	if (n > 0)
+		drop_unused_images(wp);
 
 	wlr_log(WLR_INFO, "wallpaper: initialized %d workspace wallpapers",
 		count);
 	return wp;
+}
+
+/* --- Public API --- */
+
+struct wm_wallpaper *
+wm_wallpaper_create(struct wm_server *server)
+{
+	return create_wallpaper(server, NULL);
 }
 
 void
@@ -714,11 +758,11 @@ wm_wallpaper_reload(struct wm_wallpaper *wp)
 
 	int active = wp->active_index;
 
-	/* Re-create by destroying and recreating */
+	/* Create it again, with the images that are still right */
 	struct wm_server *server = wp->server;
+	struct wm_wallpaper *new_wp = create_wallpaper(server, wp);
 	wm_wallpaper_destroy(wp);
 
-	struct wm_wallpaper *new_wp = wm_wallpaper_create(server);
 	if (new_wp) {
 		wm_wallpaper_switch(new_wp, active);
 		server->wallpaper = new_wp;
