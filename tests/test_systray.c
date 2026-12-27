@@ -496,6 +496,13 @@ int sd_bus_get_timeout(sd_bus *bus, uint64_t *timeout_usec)
 	return 0;
 }
 
+static int g_sdbus_open = 1;
+int sd_bus_is_open(sd_bus *bus)
+{
+	(void)bus;
+	return g_sdbus_open;
+}
+
 int sd_bus_process(sd_bus *bus, sd_bus_message **ret)
 {
 	(void)bus; (void)ret;
@@ -1310,6 +1317,35 @@ test_bus_sources_follow_what_sd_bus_wants(void)
 	systray->bus_timer = NULL;
 	destroy_test_systray(systray);
 	printf("  PASS: test_bus_sources_follow_what_sd_bus_wants\n");
+}
+
+/* The session bus gone: nothing of it is watched any more (its socket is
+ * always ready, which kept the compositor busy without end) */
+static void
+test_bus_lost(void)
+{
+	struct wm_systray *systray = make_test_systray();
+	reset_globals();
+	sd_bus *saved_bus = systray->bus;
+	systray->bus = (sd_bus *)systray;
+	systray->bus_event = (struct wl_event_source *)systray;
+	systray->bus_timer = (struct wl_event_source *)&systray->x;
+	add_test_item(systray, ":1.61", true);
+
+	g_sdbus_process_ret = -EINVAL;
+	bus_dispatch(-1, 0, systray);
+	assert(systray->bus_event && systray->item_count == 1);
+
+	g_sdbus_open = 0;
+	bus_dispatch(-1, 0, systray);
+	assert(!systray->bus_event && !systray->bus_timer);
+	assert(systray->item_count == 0);
+
+	g_sdbus_open = 1;
+	g_sdbus_process_ret = 0;
+	systray->bus = saved_bus;
+	destroy_test_systray(systray);
+	printf("  PASS: test_bus_lost\n");
 }
 
 /*
@@ -2874,6 +2910,7 @@ main(void)
 	test_handle_click_buttons();
 	test_left_click_menu_when_there_is_no_activate();
 	test_bus_sources_follow_what_sd_bus_wants();
+	test_bus_lost();
 	test_find_item_by_bus_name();
 	test_item_destroy();
 	test_layout_small_height();

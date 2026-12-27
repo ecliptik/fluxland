@@ -1033,6 +1033,29 @@ bus_sync_sources(struct wm_systray *systray)
 	wl_event_source_timer_update(systray->bus_timer, (int)ms);
 }
 
+/*
+ * The session bus is gone, and it doesn't come back on this connection:
+ * its socket would be ready to tell so without end.  The icons go too, as
+ * nothing answers for them.
+ */
+static void
+bus_lost(struct wm_systray *systray)
+{
+	wlr_log(WLR_ERROR, "%s", "systray: lost the session D-Bus");
+	if (systray->bus_event)
+		wl_event_source_remove(systray->bus_event);
+	if (systray->bus_timer)
+		wl_event_source_remove(systray->bus_timer);
+	systray->bus_event = systray->bus_timer = NULL;
+
+	wm_systray_menu_cancel_all(systray);
+	struct wm_systray_item *item, *tmp;
+	wl_list_for_each_safe(item, tmp, &systray->items, link)
+		systray_item_destroy(item);
+	if (systray->server->toolbar)
+		wm_toolbar_relayout(systray->server->toolbar);
+}
+
 static int
 bus_dispatch(int fd, uint32_t mask, void *data)
 {
@@ -1047,6 +1070,10 @@ bus_dispatch(int fd, uint32_t mask, void *data)
 	if (r < 0) {
 		wlr_log(WLR_ERROR, "systray: sd_bus_process failed: %s",
 			strerror(-r));
+		if (sd_bus_is_open(systray->bus) <= 0) {
+			bus_lost(systray);
+			return 0;
+		}
 	}
 
 	bus_sync_sources(systray);
