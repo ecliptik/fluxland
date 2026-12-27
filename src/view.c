@@ -814,7 +814,7 @@ minimize_fade_done(struct wm_view *view, bool completed, void *data)
 void
 wm_view_minimize(struct wm_view *view)
 {
-	if (!view->scene_tree->node.enabled)
+	if (view->minimized || !view->scene_tree->node.enabled)
 		return; /* already minimized */
 
 	/* Cancel any running animation */

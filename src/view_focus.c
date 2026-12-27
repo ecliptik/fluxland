@@ -85,6 +85,12 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 		view = modal;
 		surface = NULL;
 	}
+	/* It is fading out to be minimized: it comes back instead */
+	if (view->minimized && view->animation &&
+	    view->scene_tree->node.enabled) {
+		wm_view_unminimize(view);
+		return;
+	}
 	struct wm_server *server = view->server;
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *prev_surface =
@@ -317,7 +323,8 @@ wm_focus_fallback(struct wm_server *server, struct wm_view *except)
 	/* Most recently focused; ties keep stacking (list) order */
 	wl_list_for_each(v, &server->views, link) {
 		/* Disabled scene node: unmapped or minimized */
-		if (v == except || !v->scene_tree->node.enabled)
+		if (v == except || v->minimized ||
+		    !v->scene_tree->node.enabled)
 			continue;
 		if (v->workspace != ws && !v->sticky)
 			continue;
@@ -529,6 +536,9 @@ deiconify_view(struct wm_view *view)
 	/* A window behind another tab is shown in its place */
 	if (view->tab_group && view->tab_group->active_view != view)
 		wm_tab_group_activate(view->tab_group, view);
+	/* Ends hidden, when it is being minimized */
+	if (view->minimized && view->animation)
+		wm_animation_cancel(view->animation);
 	view->minimized = false;
 	wlr_scene_node_set_enabled(&view->scene_tree->node, true);
 	wm_foreign_toplevel_set_minimized(view, false);
