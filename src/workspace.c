@@ -155,8 +155,9 @@ workspace_create(struct wm_server *server, const char *name, int index)
 		return NULL;
 	}
 
-	/* Only the first workspace starts enabled */
-	wm_workspace_set_shown(ws, index == 0);
+	/* Only the first workspace starts enabled; with a workspace per
+	 * output all are, as each window is shown or hidden by itself */
+	wm_workspace_set_shown(ws, index == 0 || is_per_output_mode(server));
 
 	wl_list_insert(server->workspaces.prev, &ws->link);
 	return ws;
@@ -226,16 +227,6 @@ wm_workspaces_init(struct wm_server *server, int count)
 	server->current_workspace = wm_workspace_get(server, 0);
 	server->former_workspace = -1;
 
-	/*
-	 * In per-output mode, all workspace trees must be enabled because
-	 * visibility is controlled per-view, not per-tree.
-	 */
-	if (is_per_output_mode(server)) {
-		struct wm_workspace *ws;
-		wl_list_for_each(ws, &server->workspaces, link) {
-			wm_workspace_set_shown(ws, true);
-		}
-	}
 }
 
 void

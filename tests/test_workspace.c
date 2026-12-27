@@ -1726,6 +1726,17 @@ test_wm_json_escape_truncation(void)
 	printf("  PASS: wm_json_escape_truncation\n");
 }
 
+/* So does one added later: its windows would never show */
+static void
+test_workspace_per_output_add_enabled(void)
+{
+	init_test_server(2, WM_WORKSPACE_PER_OUTPUT);
+	wm_workspace_add(&test_server);
+	assert(wm_workspace_get(&test_server, 2)->tree->node.enabled);
+	cleanup_test_server();
+	printf("  PASS: workspace_per_output_add_enabled\n");
+}
+
 /* ===== per-output mode init enables all trees ===== */
 
 static void
@@ -2178,6 +2189,7 @@ main(void)
 
 	/* per-output mode */
 	test_workspace_per_output_init_all_enabled();
+	test_workspace_per_output_add_enabled();
 	test_workspace_switch_per_output_with_output();
 	test_workspace_switch_per_output_keeps_hidden();
 	test_workspace_switch_per_output_no_output();

@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out of its layer, nor does leaving fullscreen or `Stick`.
 - Fullscreen windows, and those in the Above, Below and Desktop layers,
   stay on their workspace: they were shown on all of them.
+- With `workspaceMode: per-output`, windows on a workspace added with
+  `AddWorkspace` are shown.
 
 ## [2.0.1] - 2026-12-26
 
