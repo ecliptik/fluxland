@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   landed one place off.
 - `SetEnv VAR value` works when the value has a `=` in it (`SetEnv
   GTK_OPTS a=b` set a variable called `GTK_OPTS a`).
+- With `workspaceMode: per-output`, switching workspaces no longer brings
+  minimized windows back, nor the windows behind another tab.
 
 ## [2.0.1] - 2026-12-26
 

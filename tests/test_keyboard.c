@@ -1002,6 +1002,7 @@ struct wm_view {
 	struct wl_listener request_maximize;
 	struct wl_listener request_fullscreen;
 	struct wl_listener request_minimize;
+	bool minimized;
 };
 
 struct wm_mouse_state {

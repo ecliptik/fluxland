@@ -560,6 +560,7 @@ handle_show_desktop(struct wm_server *server)
 						v->animation);
 				wm_foreign_toplevel_set_minimized(
 					v, true);
+				v->minimized = true;
 				wlr_scene_node_set_enabled(
 					&v->scene_tree->node, false);
 			}

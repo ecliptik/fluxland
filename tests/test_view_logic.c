@@ -717,6 +717,7 @@ struct wm_view {
 	bool motif_buttons_set;
 	uint32_t motif_decor;
 	bool no_focus;
+	bool minimized;
 	bool pending_maximize, pending_fullscreen, pending_minimize;
 	bool pending_maximize_horiz, pending_maximize_vert;
 	bool refuse_maximize, refuse_fullscreen;

@@ -71,6 +71,8 @@ set_view_surface_visible(struct wm_view *view, bool visible)
 	 * we simply toggle the entire view scene tree.  The decoration
 	 * engineer will refine this during integration.
 	 */
+	if (visible)
+		view->minimized = false;
 	wlr_scene_node_set_enabled(&view->scene_tree->node, visible);
 }
 

@@ -160,6 +160,9 @@ struct wm_view {
 	/* Workspace tracking */
 	struct wm_workspace *workspace;
 	bool sticky; /* visible on all workspaces */
+	/* Iconified. Its scene node is off then, as it also is while another
+	 * tab is shown or, with a workspace per output, on a hidden one. */
+	bool minimized;
 
 	/* Layer stacking (Fluxbox layer model) */
 	enum wm_view_layer layer;

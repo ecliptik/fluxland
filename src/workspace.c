@@ -19,6 +19,7 @@
 #include "output.h"
 #include "ext_workspace.h"
 #include "server.h"
+#include "tabgroup.h"
 #include "toolbar.h"
 #include "util.h"
 #include "cursor.h"
@@ -56,26 +57,24 @@ get_view_output(struct wm_view *view)
 /*
  * Update visibility of all views based on per-output workspace state.
  * In per-output mode, a view is visible if its workspace matches the
- * active workspace of the output it's positioned on.
+ * active workspace of the output it's positioned on, unless it is
+ * minimized or behind another tab.
  */
 static void
 update_views_per_output(struct wm_server *server)
 {
 	struct wm_view *view;
 	wl_list_for_each(view, &server->views, link) {
-		if (view->sticky) {
-			wlr_scene_node_set_enabled(
-				&view->scene_tree->node, true);
+		if (!view->mapped || view->docked)
 			continue;
+		bool visible = !view->minimized && (!view->tab_group ||
+			view->tab_group->active_view == view);
+		if (visible && !view->sticky) {
+			/* One that is on no output stays visible */
+			struct wm_output *output = get_view_output(view);
+			visible = !output ||
+				view->workspace == output->active_workspace;
 		}
-		struct wm_output *output = get_view_output(view);
-		if (!output) {
-			/* View not on any output, keep visible */
-			wlr_scene_node_set_enabled(
-				&view->scene_tree->node, true);
-			continue;
-		}
-		bool visible = (view->workspace == output->active_workspace);
 		wlr_scene_node_set_enabled(
 			&view->scene_tree->node, visible);
 	}

@@ -23,6 +23,7 @@
 #define WLR_TYPES_WLR_SCENE_H
 #define WLR_TYPES_WLR_OUTPUT_LAYOUT_H
 #define WLR_TYPES_WLR_XDG_SHELL_H
+#define WM_TABGROUP_H
 #define WM_CONFIG_H
 #define WM_WALLPAPER_H
 #define WM_IPC_H
@@ -181,6 +182,7 @@ struct wm_animation {
 
 struct wm_tab_group {
 	struct wl_list views;
+	struct wm_view *active_view;
 	int count;
 };
 
@@ -238,6 +240,7 @@ struct wm_view {
 	struct wl_list tab_link;
 	struct wm_decoration *decoration;
 	struct wm_animation *animation;
+	bool mapped, docked, minimized;
 };
 
 /* Server struct (minimal fields workspace.c accesses) */
@@ -607,6 +610,7 @@ setup_mock_view(int idx, struct wm_workspace *ws)
 	test_views[idx].scene_tree = &test_view_trees[idx];
 	test_views[idx].workspace = ws;
 	test_views[idx].id = idx + 1;
+	test_views[idx].mapped = true;
 	test_views[idx].x = 100;
 	test_views[idx].y = 100;
 
@@ -1683,6 +1687,42 @@ test_workspace_switch_per_output_with_output(void)
 	printf("  PASS: workspace_switch_per_output_with_output\n");
 }
 
+/* Coming back to a workspace shows its windows, but not the minimized ones
+ * nor the tabs behind another */
+static void
+test_workspace_switch_per_output_keeps_hidden(void)
+{
+	init_test_server(4, WM_WORKSPACE_PER_OUTPUT);
+	memset(&test_output, 0, sizeof(test_output));
+	test_output.server = &test_server;
+	test_output.active_workspace = wm_workspace_get(&test_server, 0);
+	test_output.wlr_output = &test_wlr_output;
+	test_wlr_output.name = "test-output";
+	g_mock_focused_output = &test_output;
+
+	struct wm_workspace *ws0 = wm_workspace_get(&test_server, 0);
+	for (int i = 0; i < 4; i++)
+		setup_mock_view(i, ws0);
+	struct wm_tab_group group = { .active_view = &test_views[1] };
+	test_views[1].tab_group = test_views[2].tab_group = &group;
+	test_views[2].scene_tree->node.enabled = 0;
+	test_views[3].minimized = true;
+	test_views[3].sticky = true;
+	test_views[3].scene_tree->node.enabled = 0;
+
+	wm_workspace_switch(&test_server, 1);
+	wm_workspace_switch(&test_server, 0);
+	assert(test_views[0].scene_tree->node.enabled);
+	assert(test_views[1].scene_tree->node.enabled);
+	assert(!test_views[2].scene_tree->node.enabled);
+	assert(!test_views[3].scene_tree->node.enabled);
+
+	for (int i = 0; i < 4; i++)
+		wl_list_remove(&test_views[i].link);
+	cleanup_test_server();
+	printf("  PASS: workspace_switch_per_output_keeps_hidden\n");
+}
+
 static void
 test_workspace_switch_per_output_no_output(void)
 {
@@ -2049,6 +2089,7 @@ main(void)
 	/* per-output mode */
 	test_workspace_per_output_init_all_enabled();
 	test_workspace_switch_per_output_with_output();
+	test_workspace_switch_per_output_keeps_hidden();
 	test_workspace_switch_per_output_no_output();
 	test_workspace_switch_per_output_same_workspace();
 	test_view_send_per_output_mode();

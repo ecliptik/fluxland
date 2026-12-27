@@ -584,6 +584,7 @@ wm_view_map_common(struct wm_view *view, bool want_maximized,
 		wm_view_toggle_fullscreen(view);
 	view->pending_maximize = view->pending_fullscreen = false;
 
+	view->minimized = false;
 	if (!new_tab)
 		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
 	/* [Maximized] {horz|vert} (these need the window shown) */
@@ -824,6 +825,7 @@ wm_view_minimize(struct wm_view *view)
 	if (impl_of(view)->set_minimized)
 		impl_of(view)->set_minimized(view, true);
 	view->iconify_seq = ++view->server->focus_seq_counter;
+	view->minimized = true;
 
 	if (view == view->server->focused_view)
 		wm_focus_fallback(view->server, view);

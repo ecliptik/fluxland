@@ -1555,6 +1555,7 @@ execute_menu_item_now(struct wm_menu *menu, struct wm_menu_item *item,
 		}
 		/* De-iconify if minimized */
 		if (!entry->scene_tree->node.enabled) {
+			entry->minimized = false;
 			wlr_scene_node_set_enabled(
 				&entry->scene_tree->node, true);
 			wm_foreign_toplevel_set_minimized(entry, false);

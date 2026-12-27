@@ -150,6 +150,7 @@ struct wm_view {
 	int unfocus_alpha;
 	struct wm_animation *animation;
 	struct wm_decoration *decoration;
+	bool minimized;
 };
 
 /* --- Stub tracking --- */

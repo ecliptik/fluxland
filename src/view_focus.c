@@ -493,6 +493,7 @@ wm_focus_update_for_cursor(struct wm_server *server,
 void
 deiconify_view(struct wm_view *view)
 {
+	view->minimized = false;
 	wlr_scene_node_set_enabled(&view->scene_tree->node, true);
 	wm_foreign_toplevel_set_minimized(view, false);
 	wm_view_set_minimized_state(view, false);
@@ -1018,6 +1019,7 @@ wm_view_deiconify(struct wm_server *server, bool all, bool any_workspace,
 		if (dest == WM_DEICONIFY_ORIGIN && next->workspace &&
 		    next->workspace != ws && !next->sticky)
 			wm_workspace_switch(server, next->workspace->index);
+		next->minimized = false;
 		wlr_scene_node_set_enabled(&next->scene_tree->node, true);
 		wm_foreign_toplevel_set_minimized(next, false);
 		wm_view_set_minimized_state(next, false);
