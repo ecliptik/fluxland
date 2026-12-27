@@ -7,18 +7,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-26
+
 ### Added
+- Input emulation for X11 programs: Steam Input's desktop controls, xdotool
+  and remote desktop servers can move the pointer and send keys (XTest,
+  through libei). `session.xwayland.inputEmulation` is `ask` (the default),
+  `allow` or `deny`
+- Tiling: `TileTo cols rows col row` puts a window in a cell of a grid,
+  `SnapStep left|right|up|down` steps it as the Windows key with an arrow
+  does, and `session.screen0.snapLayoutPicker` offers layouts at the top edge
+- `RunDialog` opens `fluxland-run`, a window to type a program in (fbrun's
+  place), with completion and history
+- System tray: applications' own menus (dbusmenu), tooltips that styles can
+  set (`systray.tooltip.*`), and the focus for the window a click opens;
+  `session.screen0.systray.activationGrace` for programs that can't ask
+- Pseudo-transparency: a translucent window shows the wallpaper instead of the
+  windows below it (`session.screen0.pseudoTransparency`,
+  `[PseudoTransparent]`, `PseudoTransparent`; off by default)
+- `session.screen0.toolbar.onoutput`, `session.screen0.slit.onoutput`,
+  `SetToolbarHead` and `SetToolbarOutput`: the toolbar and slit on a chosen
+  monitor
 - `Repeat {command}`: a key binding that runs it repeats while its key is
   held, at the keyboard's repeat rate, so a volume key can be held down.
   Bindings are not repeated otherwise (a Wayland compositor is sent a key
   once, where X repeated every key). `session.keyRepeatRate` sets how fast
   (default 10 a second), and `Repeat {command} N` gives one binding its own.
+- `session.dpi` for the text fluxland draws, and `session.xwayland.resources`
+  to load an `~/.Xresources`
+- `session.xwayland.keyboardGrab`: X11 programs may grab the keyboard (on by
+  default)
+- `session.screen0.maxPullThreshold`: how far to pull a maximized window down
+  to drag it off its maximize
+- fifo-v1 and commit-timing-v1 hold frames back as asked, for games and
+  vsynced programs
+- IPC: `get_views`, which includes unmapped and docked windows
+
+### Changed
+- Dragging a window to the top edge (with `enableWindowSnapping`) maximizes
+  it; it was the top half
+- Resizing a maximized window makes it no longer maximized; moving one keeps
+  it maximized, on the head it is dropped on
+- Windows that never use xdg-decoration, or ask to draw their own, get no
+  frame from fluxland. A `[Deco]` rule or `ToggleDecor` can force one
+- Heads are numbered by position (left to right, then top to bottom), not by
+  the order they were connected in
+- The text dialogs (CommandDialog, SetTitleDialog...) are ordinary windows,
+  with the style's frame, in the iconbar
+- The IPC socket is named after fluxland's own Wayland display, also when it
+  is nested in another compositor
 
 ### Fixed
 - The compositor no longer crashes when a client sets a tearing hint
   (`wp_tearing_control_v1`, which Wine's Wayland driver does for games). The
   handler read the hint through the signal's data, which wlroots leaves
   NULL.
+- A crash when Steam exited
+- The system tray kept a whole CPU core busy while idle
+- System tray: a left click opens the menu of icons that have no Activate;
+  icons in an application's own theme path are found; clicks land on the
+  right icon when the tray is not the last tool
+- Drawing tablets: a horizontal or vertical stroke no longer jumps to the edge
+  of the screen, tilt keeps both axes, and a stroke stays with the window it
+  began on
+- Clicks, scrolls and tooltips over a fullscreen window no longer reach the
+  toolbar or tray under it
+- XWayland: Tk dialogs froze; clicks in Steam's menus did nothing; windows are
+  clipped to their X Shape; override-redirect windows stack as on X; the
+  default cursor and `_NET_WM_ICON` icons are used; `_MOTIF_WM_HINTS` was read
+  through a misaligned pointer
+- Monitors turned on with wlr-randr get a picture, those turned off stay off
+  after a resume, and windows go back to a monitor that returns
+- Windows that ask for server-side decoration through KDE's protocol (GTK 3)
+  get a frame
+- The default cursor theme is loaded (some links showed a wrong cursor)
+- Maximized, tiled and fullscreen windows are fitted again when a style
+  changes the size of their frame
+- Windows can be dragged by the topmost pixel of their border
+- `--check-config` no longer warns about empty text values
+
+### Building
+- New optional dependency: libei (libeis 1.0 or later), for the input
+  emulation (`-Dlibei`)
+- XWayland support also needs xcb-shape
 
 ## [2.0.0] - 2026-10-26
 
