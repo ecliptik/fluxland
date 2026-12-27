@@ -219,6 +219,8 @@ test('focus_nav', test_focus_nav)
 test_atspi_bridge = executable(
   'test_atspi_bridge',
   files('test_atspi_bridge.c', '../src/atspi_bridge.c'),
+  # The test checks the no-op stubs, whatever the atspi option says
+  c_args: ['-UWM_HAS_ATSPI'],
   include_directories: test_inc,
   dependencies: [wlroots],
   install: false,
