@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The keyboard layout of the init (`session.xkb.*`) is used from the start;
+  it was the default (`us`) until a `Reconfigure`
+
 ## [2.0.2] - 2026-12-27
 
 ### Added

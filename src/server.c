@@ -540,6 +540,19 @@ wm_server_init(struct wm_server *server)
 	server->cursor_mode = WM_CURSOR_PASSTHROUGH;
 	server->grabbed_view = NULL;
 
+	/* Load configuration (a new user's from the defaults):
+	 * before the input, whose keymap is made from it */
+	wm_config_setup_files(FLUXLAND_DATADIR);
+	server->config = config_create();
+	if (server->config) {
+		config_load(server->config, NULL);
+		server->focus_policy = server->config->focus_policy;
+		server->show_position = server->config->show_window_position;
+		wlr_log(WLR_INFO, "config dir: %s",
+			server->config->config_dir ?
+			server->config->config_dir : "(none)");
+	}
+
 	/* Input handling (keyboard, pointer, seat requests) */
 	wm_input_init(server);
 
@@ -560,18 +573,6 @@ wm_server_init(struct wm_server *server)
 
 	/* Explicit sync (linux-drm-syncobj-v1) */
 	wm_drm_syncobj_init(server);
-
-	/* Load configuration (a new user's from the defaults) */
-	wm_config_setup_files(FLUXLAND_DATADIR);
-	server->config = config_create();
-	if (server->config) {
-		config_load(server->config, NULL);
-		server->focus_policy = server->config->focus_policy;
-		server->show_position = server->config->show_window_position;
-		wlr_log(WLR_INFO, "config dir: %s",
-			server->config->config_dir ?
-			server->config->config_dir : "(none)");
-	}
 
 	/* Load style */
 	server->style = style_create();

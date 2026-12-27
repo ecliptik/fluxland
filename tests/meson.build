@@ -659,6 +659,16 @@ if wayland_client.found()
   )
   test('xdg_shell', test_xdg_shell, env: test_main_env, depends: fluxland_exe, timeout: 30, suite: 'integration')
 
+  # --- test_keymap_startup: session.xkb.* from the start ---
+  test_keymap_startup = executable(
+    'test_keymap_startup',
+    files('test_keymap_startup.c'),
+    include_directories: [test_inc, integration_inc],
+    dependencies: [wayland_client, harness_dep],
+    install: false,
+  )
+  test('keymap_startup', test_keymap_startup, env: test_main_env, depends: fluxland_exe, timeout: 30, suite: 'integration')
+
   # --- fifo-v1 and commit-timing-v1 client protocols (for test_frame_pacing) ---
   fifo_xml = wl_protocol_dir / 'staging/fifo/fifo-v1.xml'
   commit_timing_xml = wl_protocol_dir / 'staging/commit-timing/commit-timing-v1.xml'
