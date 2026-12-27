@@ -228,6 +228,10 @@ handle_compositor_keybinding(struct wm_server *server,
 			}
 		}
 	}
+	/* A modifier going down is on its way to the chain's next key
+	 * ("Control x Shift d"): it is no key of its own */
+	if (!bind && cs->in_chain && ncands > 0 && is_modifier_key(cands[0]))
+		return false;
 	if (!bind) {
 		/* No match — if we were in a chain, abort it */
 		if (cs->in_chain) {
