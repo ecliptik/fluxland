@@ -504,7 +504,15 @@ wm_input_config_tap_dropped(struct libinput_device *d, const char *name,
 	return 1;
 }
 
+enum wm_cursor_mode {
+	WM_CURSOR_PASSTHROUGH = 0,
+	WM_CURSOR_MOVE,
+	WM_CURSOR_RESIZE,
+	WM_CURSOR_TABBING,
+};
+
 struct wm_server {
+	enum wm_cursor_mode cursor_mode;
 	struct wlr_backend *backend;
 	struct wlr_cursor *cursor;
 	struct wlr_seat *seat;
@@ -878,6 +886,11 @@ test_request_cursor_focused_client(void)
 
 	assert(g_cursor_set_surface_count == 1);
 	assert(g_cursor_set_surface_last == &surface);
+
+	/* Not while a window is moved or resized: that has its own */
+	server.cursor_mode = WM_CURSOR_MOVE;
+	server.request_cursor.notify(&server.request_cursor, &event);
+	assert(g_cursor_set_surface_count == 1);
 
 	printf("PASS: test_request_cursor_focused_client\n");
 }

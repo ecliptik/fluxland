@@ -132,6 +132,9 @@ handle_cursor_shape_request(struct wl_listener *listener, void *data)
 	if (focused != event->seat_client) {
 		return;
 	}
+	/* A window being moved or resized has its own cursor */
+	if (server->cursor_mode != WM_CURSOR_PASSTHROUGH)
+		return;
 
 	const char *shape_name = wlr_cursor_shape_v1_name(event->shape);
 	wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,

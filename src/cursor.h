@@ -19,6 +19,10 @@ void wm_cursor_init(struct wm_server *server);
 /* Remove cursor listeners */
 void wm_cursor_finish(struct wm_server *server);
 
+/* The cursor's image while a window is moved or resized (cursor_mode,
+ * resize_edges); it goes back by itself when the button is released */
+void wm_cursor_show_grab(struct wm_server *server);
+
 /*
  * Run the keys file's binding for one of Fluxbox's events (event is an
  * enum wm_mouse_event: FocusIn, FocusOut, MouseOver, MouseOut) in

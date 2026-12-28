@@ -576,7 +576,15 @@ struct wlr_xdg_dialog_v1 {
 	} events;
 };
 
+enum wm_cursor_mode {
+	WM_CURSOR_PASSTHROUGH = 0,
+	WM_CURSOR_MOVE,
+	WM_CURSOR_RESIZE,
+	WM_CURSOR_TABBING,
+};
+
 struct wm_server {
+	enum wm_cursor_mode cursor_mode;
 	struct wm_ipc_server ipc;
 	struct wlr_ext_data_control_manager_v1 *ext_data_control_mgr;
 	struct wlr_ext_image_copy_capture_manager_v1 *image_copy_capture_mgr;
@@ -1574,6 +1582,12 @@ test_cursor_shape_success(void)
 
 	assert(g_cursor_set_xcursor_count == 1);
 	assert(g_cursor_shape_name != NULL);
+
+	/* Not while a window is moved or resized */
+	server.cursor_mode = WM_CURSOR_RESIZE;
+	server.cursor_shape_request.notify(
+		&server.cursor_shape_request, &event);
+	assert(g_cursor_set_xcursor_count == 1);
 
 	wm_protocols_finish(&server);
 

@@ -563,6 +563,8 @@ static int g_event_count[8];
 static struct wm_view *g_event_view;
 static int g_rebase_count;
 static void wm_cursor_rebase(struct wm_server *s) { (void)s; g_rebase_count++; }
+static int g_show_grab_count;
+static void wm_cursor_show_grab(struct wm_server *s) { (void)s; g_show_grab_count++; }
 static void wm_pseudo_update(struct wm_view *v) { (void)v; }
 static int g_xwayland_raised_count;
 static void wm_xwayland_view_raised(struct wm_view *v)
@@ -3048,6 +3050,7 @@ test_begin_interactive_move_mode(void)
 
 	assert(test_server.grabbed_view == &test_views[0]);
 	assert(test_server.cursor_mode == WM_CURSOR_MOVE);
+	assert(g_show_grab_count > 0);
 	/* grab_x = cursor_x - view_x = 150 - 100 = 50 */
 	assert(test_server.grab_x == 50.0);
 	/* grab_y = cursor_y - view_y = 250 - 200 = 50 */

@@ -227,9 +227,11 @@ handle_request_cursor(struct wl_listener *listener, void *data)
 
 	/*
 	 * Only honor cursor image requests from the client that
-	 * currently has pointer focus.
+	 * currently has pointer focus, and not while a window is moved or
+	 * resized: that has its own.
 	 */
-	if (focused_client == event->seat_client) {
+	if (focused_client == event->seat_client &&
+	    server->cursor_mode == WM_CURSOR_PASSTHROUGH) {
 		wlr_cursor_set_surface(server->cursor, event->surface,
 			event->hotspot_x, event->hotspot_y);
 	}

@@ -34,6 +34,7 @@
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
+#include <wlr/xcursor.h>
 #include <cairo.h>
 #include <drm_fourcc.h>
 
@@ -500,7 +501,7 @@ schedule_auto_raise(struct wm_server *server, struct wm_view *view)
 	wl_event_source_timer_update(server->auto_raise_timer, delay);
 }
 
-static /* Where a surface's top left is on screen, from the scene */
+/* Where a surface's top left is on screen, from the scene */
 struct surface_origin_find {
 	struct wlr_surface *surface;
 	int x, y;
@@ -534,7 +535,62 @@ surface_origin(struct wm_server *server, struct wlr_surface *surface,
 	return f.found;
 }
 
+/* --- The cursor's image --- */
+
+/*
+ * Over a frame, the desktop or the toolbar the cursor is ours: a corner
+ * on the grips (FbWinFrame's lowerLeftAngleCursor), else the arrow. A
+ * surface sets its own once it has the pointer; until then, the arrow
+ * rather than the grip it came from.
+ */
+static void
+show_cursor_over(struct wm_server *server, struct wm_view *view,
+	struct wlr_surface *surface)
+{
+	const char *name = "default";
+	if (surface) {
+		if (server->seat->pointer_state.focused_surface)
+			return;
+	} else if (view && view->decoration) {
+		enum wm_decor_region region = wm_decoration_region_at(
+			view->decoration, server->cursor->x - view->x,
+			server->cursor->y - view->y);
+		if (region == WM_DECOR_REGION_GRIP_LEFT)
+			name = "sw-resize";
+		else if (region == WM_DECOR_REGION_GRIP_RIGHT)
+			name = "se-resize";
+	}
+	wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, name);
+}
+
 void
+wm_cursor_show_grab(struct wm_server *server)
+{
+	/* Four arrows (Fluxbox's XC_fleur): "move" is an arrow in many
+	 * themes */
+	if (server->cursor_mode == WM_CURSOR_MOVE)
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
+			"all-scroll");
+	else if (server->cursor_mode == WM_CURSOR_RESIZE)
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
+			wlr_xcursor_get_resize_name(server->resize_edges));
+}
+
+/*
+ * A move, resize or tab drag is over: the cursor goes back to what is
+ * under it. A client only sets its own when the pointer enters, so it
+ * enters again.
+ */
+static void
+grab_ended(struct wm_server *server)
+{
+	if (server->seat->pointer_state.button_count > 0)
+		return;
+	wlr_seat_pointer_clear_focus(server->seat);
+	wm_cursor_rebase(server);
+}
+
+static void
 process_cursor_motion(struct wm_server *server, uint32_t time)
 {
 	/* Update drag icon position if a drag is active */
@@ -646,8 +702,6 @@ process_cursor_motion(struct wm_server *server, uint32_t time)
 			&surface, &sx, &sy);
 
 	if (!view) {
-		wlr_cursor_set_xcursor(server->cursor,
-			server->cursor_mgr, "default");
 		/* Pointer moved to empty space — cancel auto-raise */
 		cancel_auto_raise(server);
 	}
@@ -699,6 +753,7 @@ process_cursor_motion(struct wm_server *server, uint32_t time)
 		}
 	}
 
+	show_cursor_over(server, view, surface);
 	if (surface) {
 		wlr_seat_pointer_notify_enter(server->seat,
 			surface, sx, sy);
@@ -725,8 +780,10 @@ rebase_now(void *data)
 
 	double sx, sy;
 	struct wlr_surface *surface = NULL;
-	view_at(server, server->cursor->x, server->cursor->y, &surface,
+	struct wm_view *view = view_at(server, server->cursor->x,
+		server->cursor->y, &surface,
 		&sx, &sy);
+	show_cursor_over(server, view, surface);
 	struct wlr_seat_pointer_state *ps = &server->seat->pointer_state;
 	if (surface == ps->focused_surface &&
 	    (!surface || (sx == ps->sx && sy == ps->sy)))
@@ -741,8 +798,6 @@ rebase_now(void *data)
 			sx, sy);
 	} else {
 		wlr_seat_pointer_clear_focus(server->seat);
-		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
-			"default");
 	}
 	/* Clients take pointer events a frame at a time */
 	wlr_seat_pointer_notify_frame(server->seat);
@@ -1007,7 +1062,7 @@ handle_cursor_button(struct wl_listener *listener, void *data)
 }
 
 static void
-process_cursor_button(struct wm_server *server,
+dispatch_button(struct wm_server *server,
 	struct wlr_pointer_button_event *event)
 {
 	struct wm_mouse_state *ms = &server->mouse_state;
@@ -1077,8 +1132,6 @@ process_cursor_button(struct wm_server *server,
 				server->cursor_mode =
 					WM_CURSOR_PASSTHROUGH;
 				server->grabbed_view = NULL;
-				wlr_cursor_set_xcursor(server->cursor,
-					server->cursor_mgr, "default");
 				wlr_seat_pointer_notify_button(
 					server->seat,
 					event->time_msec,
@@ -1330,6 +1383,16 @@ process_cursor_button(struct wm_server *server,
 
 	wlr_seat_pointer_notify_button(server->seat,
 		event->time_msec, event->button, event->state);
+}
+
+static void
+process_cursor_button(struct wm_server *server,
+	struct wlr_pointer_button_event *event)
+{
+	bool grabbed = server->cursor_mode != WM_CURSOR_PASSTHROUGH;
+	dispatch_button(server, event);
+	if (grabbed && server->cursor_mode == WM_CURSOR_PASSTHROUGH)
+		grab_ended(server);
 }
 
 /*

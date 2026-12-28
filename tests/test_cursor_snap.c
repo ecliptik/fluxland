@@ -31,6 +31,7 @@
 
 /* wlroots */
 #define WLR_UTIL_LOG_H
+#define WLR_XCURSOR_H
 #define WLR_UTIL_EDGES_H
 #define WLR_UTIL_BOX_H
 #define WLR_TYPES_WLR_SCENE_H
@@ -1166,6 +1167,9 @@ struct wm_server {
 static int g_view_raise_count;
 static int g_focus_view_count;
 static int g_begin_interactive_count;
+static const char *g_xcursor;	/* the last cursor set by name */
+static int g_clear_focus_count;
+static enum wm_decor_region g_region;	/* what a frame says is there */
 static int g_set_position_count;
 static int g_set_size_count;
 static int g_scene_node_destroy_count;
@@ -1302,7 +1306,15 @@ static void
 wlr_cursor_set_xcursor(struct wlr_cursor *cursor,
 	struct wlr_xcursor_manager *mgr, const char *name)
 {
-	(void)cursor; (void)mgr; (void)name;
+	(void)cursor; (void)mgr;
+	g_xcursor = name;
+}
+
+static const char *
+wlr_xcursor_get_resize_name(uint32_t edges)
+{
+	return edges == (WLR_EDGE_BOTTOM | WLR_EDGE_LEFT) ? "sw-resize" :
+		"se-resize";
 }
 
 static void
@@ -1435,7 +1447,11 @@ static void
 wlr_seat_pointer_notify_frame(struct wlr_seat *seat) { (void)seat; }
 
 static void
-wlr_seat_pointer_clear_focus(struct wlr_seat *seat) { (void)seat; }
+wlr_seat_pointer_clear_focus(struct wlr_seat *seat)
+{
+	(void)seat;
+	g_clear_focus_count++;
+}
 
 static void
 wlr_seat_touch_notify_down(struct wlr_seat *seat, struct wlr_surface *surf,
@@ -1594,7 +1610,7 @@ static struct wm_decor_button *wm_decoration_button_at(
 	{ (void)d; (void)x; (void)y; return NULL; }
 static enum wm_decor_region wm_decoration_region_at(
 	struct wm_decoration *d, double x, double y)
-	{ (void)d; (void)x; (void)y; return WM_DECOR_REGION_NONE; }
+	{ (void)d; (void)x; (void)y; return g_region; }
 static bool wm_decoration_has_titlebar(struct wm_decoration *d)
 	{ (void)d; return true; }
 static int wm_decoration_tab_at(struct wm_decoration *d, double x, double y)
@@ -1820,6 +1836,10 @@ wm_execute_action_on(struct wm_server *server, int action,
 	return true;
 }
 
+/* cursor.h, blocked above */
+void wm_cursor_rebase(struct wm_server *server);
+void wm_cursor_show_grab(struct wm_server *server);
+
 #include "cursor_actions.c"
 #include "cursor.c"
 
@@ -1843,6 +1863,9 @@ reset_globals(void)
 {
 	g_view_raise_count = 0;
 	g_focus_view_count = 0;
+	g_xcursor = NULL;
+	g_clear_focus_count = 0;
+	g_region = WM_DECOR_REGION_NONE;
 	g_begin_interactive_count = 0;
 	g_set_position_count = 0;
 	g_set_size_count = 0;
@@ -3629,8 +3652,58 @@ test_handle_button_release_ends_move(void)
 	/* Interactive mode should be cleared */
 	assert(test_server.cursor_mode == WM_CURSOR_PASSTHROUGH);
 	assert(test_server.grabbed_view == NULL);
+	/* The client under it is entered again, to set its cursor */
+	assert(g_clear_focus_count == 1);
 	teardown_cursor_init();
 	printf("  PASS: handle_button_release_ends_move\n");
+}
+
+/* The cursor over a frame: a corner on the grips, else the arrow; the
+ * client's own over its surface */
+static void
+test_cursor_image(void)
+{
+	setup();
+	struct wm_decoration deco = {0};
+	struct wm_view view = {0};
+	view.server = &test_server;
+	view.decoration = &deco;
+
+	g_region = WM_DECOR_REGION_GRIP_RIGHT;
+	show_cursor_over(&test_server, &view, NULL);
+	assert(strcmp(g_xcursor, "se-resize") == 0);
+	g_region = WM_DECOR_REGION_GRIP_LEFT;
+	show_cursor_over(&test_server, &view, NULL);
+	assert(strcmp(g_xcursor, "sw-resize") == 0);
+	g_region = WM_DECOR_REGION_TITLEBAR;
+	show_cursor_over(&test_server, &view, NULL);
+	assert(strcmp(g_xcursor, "default") == 0);
+	g_xcursor = NULL;
+	show_cursor_over(&test_server, NULL, NULL);
+	assert(strcmp(g_xcursor, "default") == 0);
+
+	/* Entering a surface: the arrow, until its client says; moving on
+	 * it leaves the client's alone */
+	struct wlr_surface surface = {0};
+	g_xcursor = NULL;
+	show_cursor_over(&test_server, &view, &surface);
+	assert(strcmp(g_xcursor, "default") == 0);
+	test_seat.pointer_state.focused_surface = &surface;
+	g_xcursor = NULL;
+	show_cursor_over(&test_server, &view, &surface);
+	assert(g_xcursor == NULL);
+	test_seat.pointer_state.focused_surface = NULL;
+
+	test_server.cursor_mode = WM_CURSOR_MOVE;
+	wm_cursor_show_grab(&test_server);
+	assert(strcmp(g_xcursor, "all-scroll") == 0);
+	test_server.cursor_mode = WM_CURSOR_RESIZE;
+	test_server.resize_edges = WLR_EDGE_BOTTOM | WLR_EDGE_LEFT;
+	wm_cursor_show_grab(&test_server);
+	assert(strcmp(g_xcursor, "sw-resize") == 0);
+	test_server.cursor_mode = WM_CURSOR_PASSTHROUGH;
+	g_region = WM_DECOR_REGION_NONE;
+	printf("  PASS: cursor_image\n");
 }
 
 /*
@@ -4386,6 +4459,7 @@ main(void)
 
 	/* button release with interactive modes */
 	test_handle_button_release_ends_move();
+	test_cursor_image();
 	test_handle_button_release_wireframe_resize();
 	test_handle_button_release_wireframe_move();
 	test_handle_button_release_snap_zone();

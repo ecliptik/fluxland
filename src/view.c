@@ -391,6 +391,7 @@ wm_view_begin_interactive(struct wm_view *view,
 
 		server->resize_edges = edges;
 	}
+	wm_cursor_show_grab(server);
 }
 
 /* --- Shared lifecycle (xdg-shell and XWayland) --- */
