@@ -16,7 +16,7 @@
         in {
           default = pkgs.stdenv.mkDerivation {
             pname = "fluxland";
-            version = "2.0.4";
+            version = "2.1.0";
 
             src = self;
 
