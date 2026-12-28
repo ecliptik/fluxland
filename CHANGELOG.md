@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The colours of the screen go back to normal when the program that changed
   them (redshift, gammastep, wlsunset) ends or crashes; they stayed as it had
   left them
+- A titlebar button works when the pointer moves while it is pressed, as long
+  as it is let go over the button: more than 3 pixels and the click was lost,
+  which on a clickpad made the close button fail at times
 - `session.tabPadding` works: it was read and did nothing
 
 ## [2.0.4] - 2026-12-27

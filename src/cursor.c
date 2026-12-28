@@ -1023,13 +1023,13 @@ handle_click(struct wm_server *server, uint32_t button)
 	uint32_t ctx = pointer_context(server, &view);
 	uint32_t mods = get_keyboard_modifiers(server);
 
-	if (ms->pressed_decor_button >= 0 && view && view->decoration &&
-	    view == ms->pressed_view) {
-		struct wm_decor_button *btn = wm_decoration_button_at(
-			view->decoration, server->cursor->x - view->x,
-			server->cursor->y - view->y);
+	if (ms->pressed_decor_button >= 0) {
 		int type = ms->pressed_decor_button;
 		ms->pressed_decor_button = -1;
+		struct wm_decor_button *btn = view && view->decoration &&
+			view == ms->pressed_view ? wm_decoration_button_at(
+			view->decoration, server->cursor->x - view->x,
+			server->cursor->y - view->y) : NULL;
 		if (btn && (int)btn->type == type) {
 			ctx = type == WM_BUTTON_ICONIFY ? WM_MOUSE_CTX_MINBUTTON :
 				type == WM_BUTTON_MAXIMIZE ?
@@ -1042,8 +1042,8 @@ handle_click(struct wm_server *server, uint32_t button)
 			else
 				decor_button_action(server, view, btn->type,
 					button);
-			return;
 		}
+		return;		/* let go elsewhere: nothing */
 	}
 
 	struct wm_mousebind *bind = mousebind_find(&server->mousebindings,
@@ -1117,7 +1117,11 @@ dispatch_button(struct wm_server *server,
 			double dy = server->cursor->y - ms->press_y;
 			double dist = sqrt(dx * dx + dy * dy);
 
-			if (dist <= WM_CLICK_MOVE_THRESHOLD)
+			/* On a titlebar button what counts is where it is
+			 * let go (FbTk::Button), not how far the pointer
+			 * went: a clickpad's moves as it is pressed */
+			if (dist <= WM_CLICK_MOVE_THRESHOLD ||
+			    ms->pressed_decor_button >= 0)
 				handle_click(server, event->button);
 			ms->button_pressed = false;
 			ms->pressed_view = NULL;
