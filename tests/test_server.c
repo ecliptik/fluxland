@@ -204,7 +204,6 @@ struct wlr_fractional_scale_manager_v1;
 struct wlr_cursor_shape_manager_v1;
 struct wlr_viewporter;
 struct wlr_single_pixel_buffer_manager_v1;
-struct wlr_gamma_control_manager_v1;
 struct wlr_data_control_manager_v1;
 struct wlr_presentation;
 struct wlr_virtual_keyboard_manager_v1;
@@ -569,8 +568,6 @@ struct wm_server {
 	struct wlr_viewporter *viewporter;
 	struct wlr_single_pixel_buffer_manager_v1 *single_pixel_buffer_mgr;
 
-	struct wlr_gamma_control_manager_v1 *gamma_control_mgr;
-	struct wl_listener gamma_set_gamma;
 
 	struct wlr_presentation *presentation;
 
@@ -1230,7 +1227,6 @@ static void wm_output_management_init(struct wm_server *s) { (void)s; }
 static void wm_output_management_finish(struct wm_server *s) { (void)s; }
 static void wm_screencopy_init(struct wm_server *s) { (void)s; }
 static void wm_gamma_control_init(struct wm_server *s) { (void)s; }
-static void wm_gamma_control_finish(struct wm_server *s) { (void)s; }
 static void wm_ext_workspace_init(struct wm_server *s) { (void)s; }
 static void wm_ext_workspace_finish(struct wm_server *s) { (void)s; }
 static void wm_ext_workspace_schedule(struct wm_server *s) { (void)s; }

@@ -66,7 +66,6 @@ struct wlr_fractional_scale_manager_v1;
 struct wlr_cursor_shape_manager_v1;
 struct wlr_viewporter;
 struct wlr_single_pixel_buffer_manager_v1;
-struct wlr_gamma_control_manager_v1;
 struct wlr_data_control_manager_v1;
 struct wlr_presentation;
 struct wm_frame_pacing;
@@ -403,10 +402,6 @@ struct wm_server {
 	/* Viewporter and single-pixel-buffer */
 	struct wlr_viewporter *viewporter;
 	struct wlr_single_pixel_buffer_manager_v1 *single_pixel_buffer_mgr;
-
-	/* Gamma control (wlr-gamma-control-v1 for gammastep, wlsunset) */
-	struct wlr_gamma_control_manager_v1 *gamma_control_mgr;
-	struct wl_listener gamma_set_gamma;
 
 	/* Presentation time (wp-presentation-time for frame timing) */
 	struct wlr_presentation *presentation;

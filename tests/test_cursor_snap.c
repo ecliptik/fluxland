@@ -1103,8 +1103,6 @@ struct wm_server {
 	struct wl_listener cursor_shape_request;
 	void *viewporter;
 	void *single_pixel_buffer_mgr;
-	void *gamma_control_mgr;
-	struct wl_listener gamma_set_gamma;
 	void *presentation;
 
 	struct wm_text_input_relay text_input_relay;
