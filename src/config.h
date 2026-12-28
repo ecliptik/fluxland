@@ -314,7 +314,7 @@ struct wm_config {
 	char *eis_deny;
 	int tab_placement;          /* enum wm_tab_placement */
 	int tab_width;              /* an external tab's length (64) */
-	int tab_padding;            /* padding between tabs in pixels */
+	int tab_padding;            /* around a tab's text, half each side */
 
 	/* Full maximization (maximize over toolbar/slit) */
 	bool full_maximization;

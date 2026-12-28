@@ -635,12 +635,14 @@ wm_render_texture(const struct wm_texture *tex, int w, int h, float scale)
 	return NULL;
 }
 
+static int g_text_max_w;	/* the room of the last text drawn */
 static cairo_surface_t *
 wm_render_text(const char *text, const struct wm_font *font,
 	const struct wm_color *color, int max_w, int *out_w, int *out_h,
 	enum wm_justify justify, float scale)
 {
-	(void)text; (void)font; (void)color; (void)max_w;
+	(void)text; (void)font; (void)color;
+	g_text_max_w = max_w;
 	(void)justify; (void)scale;
 	if (out_w) *out_w = 50;
 	if (out_h) *out_h = 12;
@@ -1159,6 +1161,36 @@ test_region_at_titlebar(void)
 
 	free_test_decoration(deco);
 	printf("  PASS: region_at_titlebar\n");
+}
+
+/* session.tabPadding: half at each side of a tab's text */
+static void
+test_tab_padding(void)
+{
+	setup();
+	struct wm_decoration *deco = make_test_decoration(WM_DECOR_NORMAL, 200, 100);
+	test_view.title = "0123456789012345678901234567";	/* 168 pixels */
+	struct wm_view *views[1] = { &test_view }, *v = NULL;
+	cairo_t *cr = NULL;
+	draw_tab_row(cr, deco, &test_style, views, 1, 190, 0, 0, 16, false);
+	assert(g_text_max_w == 186);
+	test_config.tab_padding = 21;
+	draw_tab_row(cr, deco, &test_style, views, 1, 190, 0, 0, 16, false);
+	assert(g_text_max_w == 166);
+
+	/* The tooltip of a title that no longer fits */
+	struct wm_tab_group group = { .active_view = &test_view, .count = 1 };
+	wl_list_init(&group.views);
+	wl_list_insert(&group.views, &test_view.tab_link);
+	test_view.tab_group = &group;
+	test_config.tab_padding = 0;
+	assert(wm_decoration_tooltip_at(deco, 100, 10, &v) == NULL);
+	test_config.tab_padding = 60;
+	assert(wm_decoration_tooltip_at(deco, 100, 10, &v) == test_view.title);
+	test_config.tab_padding = 0;
+	test_view.tab_group = NULL;
+	free_test_decoration(deco);
+	printf("  PASS: tab_padding\n");
 }
 
 /* session.screen0.gripMargin */
@@ -3912,6 +3944,7 @@ main(void)
 	/* region_at */
 	test_region_at_titlebar();
 	test_region_at_grip_margin();
+	test_tab_padding();
 	test_tooltip_at_label();
 	test_region_at_border_top();
 	test_region_at_border_bottom();

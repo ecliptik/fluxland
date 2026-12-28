@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The colours of the screen go back to normal when the program that changed
   them (redshift, gammastep, wlsunset) ends or crashes; they stayed as it had
   left them
+- `session.tabPadding` works: it was read and did nothing
 
 ## [2.0.4] - 2026-12-27
 

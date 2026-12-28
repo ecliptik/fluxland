@@ -514,6 +514,15 @@ tab_icon_width(struct wm_decoration *deco, struct wm_view *v, int w, int h)
 	return isize + 2;
 }
 
+/* session.tabPadding: left empty at each side of a tab's text, half of it
+ * (TextButton::setTextPadding) */
+static int
+tab_text_pad(struct wm_decoration *deco)
+{
+	struct wm_config *cfg = deco->server ? deco->server->config : NULL;
+	return cfg ? cfg->tab_padding / 2 : 0;
+}
+
 /*
  * A row of tabs as FbTk::Container lays out IconButtons: len long each
  * (the last ones a pixel longer when shared out), borders between them
@@ -558,12 +567,14 @@ draw_tab_row(cairo_t *cr, struct wm_decoration *deco,
 			cairo_paint(cr);
 			cairo_restore(cr);
 		}
+		int pad = tab_text_pad(deco);
 		draw_label_text(cr, v->title ? v->title : "",
 			f ? &style->window_label_focus_font :
 			&style->window_label_unfocus_font,
 			f ? &style->window_label_focus_text_color :
 			&style->window_label_unfocus_text_color,
-			style->window_justify, x + icon_w, 0, w - icon_w, row_h);
+			style->window_justify, x + icon_w + pad, 0,
+			w - icon_w - 2 * pad, row_h);
 	}
 }
 
@@ -1485,7 +1496,8 @@ wm_decoration_tooltip_at(struct wm_decoration *decoration, double x,
 	frame_geometry(decoration, style, &g);
 	int len = g.ext_tabs && g.tabs_vertical ? h : w;
 	int thick = g.ext_tabs && g.tabs_vertical ? w : h;
-	int room = len - tab_icon_width(decoration, v, len, thick) - 4;
+	int room = len - tab_icon_width(decoration, v, len, thick) - 4 -
+		(idx >= 0 ? 2 * tab_text_pad(decoration) : 0);
 	bool f = decoration->focused && tab_is_current(decoration, v);
 	const char *title = v->title ? v->title : "";
 	return wm_measure_text_width(title, f ?
