@@ -151,6 +151,7 @@ static int g_output_state_init_count;
 static int g_output_state_finish_count;
 static int g_scene_output_build_state_count;
 static int g_gamma_apply_count;
+static struct wlr_gamma_control_v1 *g_gamma_apply_last;
 static int g_output_commit_count;
 static int g_gamma_send_failed_count;
 static bool g_create_returns_null;
@@ -201,8 +202,9 @@ static bool
 wlr_gamma_control_v1_apply(struct wlr_gamma_control_v1 *control,
 	struct wlr_output_state *state)
 {
-	(void)control; (void)state;
+	(void)state;
 	g_gamma_apply_count++;
+	g_gamma_apply_last = control;
 	return !g_gamma_apply_returns_false;
 }
 
@@ -443,7 +445,7 @@ test_set_gamma_commit_fails(void)
 	printf("  PASS: test_set_gamma_commit_fails\n");
 }
 
-/* Test 7: set_gamma with NULL control skips apply */
+/* Test 7: set_gamma without a control takes the ramps away */
 static void
 test_set_gamma_null_control(void)
 {
@@ -469,7 +471,9 @@ test_set_gamma_null_control(void)
 
 	server.gamma_set_gamma.notify(&server.gamma_set_gamma, &event);
 
-	assert(g_gamma_apply_count == 0);
+	/* The client is gone: its ramps are taken away */
+	assert(g_gamma_apply_count == 1);
+	assert(g_gamma_apply_last == NULL);
 	assert(g_output_commit_count == 1);
 	assert(g_output_state_finish_count == 1);
 

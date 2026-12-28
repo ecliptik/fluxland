@@ -52,11 +52,11 @@ handle_set_gamma(struct wl_listener *listener, void *data)
 		}
 	}
 
-	if (event->control) {
-		if (!wlr_gamma_control_v1_apply(event->control, &state)) {
-			wlr_log(WLR_ERROR, "%s", "gamma: failed to apply gamma ramp");
-			goto finish;
-		}
+	/* Without a control, its client is gone: the output goes back to
+	 * what it was */
+	if (!wlr_gamma_control_v1_apply(event->control, &state)) {
+		wlr_log(WLR_ERROR, "%s", "gamma: failed to apply gamma ramp");
+		goto finish;
 	}
 
 	if (!wlr_output_commit_state(output, &state)) {

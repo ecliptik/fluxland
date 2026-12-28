@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The cursor shows where a window can be resized (over its grips) and that it
   is being moved or resized, as in Fluxbox, and is the arrow over the frame:
   it stayed as the last program had set it. Panels keep the cursor they set
+- The colours of the screen go back to normal when the program that changed
+  them (redshift, gammastep, wlsunset) ends or crashes; they stayed as it had
+  left them
 
 ## [2.0.4] - 2026-12-27
 
