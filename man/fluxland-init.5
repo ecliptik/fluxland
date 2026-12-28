@@ -155,6 +155,18 @@ Show window contents while moving (default: true).
 .B session.screen0.opaqueResize
 Show window contents while resizing (default: false).
 .TP
+.B session.screen0.gripMargin
+The grips, at the bottom corners of a window, can also be taken from this
+many pixels outside it, below and beside the corner, and by the border there
+(default: 0, only the grips themselves, as Fluxbox).
+Nothing is drawn differently; it makes the grips of a style with a small
+.B window.handleWidth
+easy to take, and works with one that has none.
+What the grips do is still up to the
+.BR OnLeftGrip " and " OnRightGrip
+bindings of the keys file.
+Maximized windows and those of one size have no margin.
+.TP
 .B session.ignoreBorder
 Dragging a window's border doesn't move it (Move bindings on
 .B OnWindowBorder

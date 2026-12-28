@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `session.screen0.gripMargin` makes the grips of a window easier to take:
+  a bottom corner resizes from that many pixels outside the window too, and by
+  its border, whatever the style's `window.handleWidth`
+
 ### Fixed
 - The cursor shows where a window can be resized (over its grips) and that it
   is being moved or resized, as in Fluxbox, and is the arrow over the frame:

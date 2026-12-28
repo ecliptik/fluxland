@@ -1314,6 +1314,54 @@ wm_decoration_has_titlebar(struct wm_decoration *decoration)
 	return decoration && preset_has_titlebar(decoration->preset);
 }
 
+/*
+ * session.screen0.gripMargin: a bottom corner of the frame can be taken by
+ * its grip from this many pixels outside too, along the grip's length to
+ * the side and up; the border there is then the grip's. fx, fy: from the
+ * frame's corner.
+ */
+static enum wm_decor_region
+grip_near(struct wm_decoration *deco, const struct frame_geom *g,
+	double fx, double fy)
+{
+	struct wm_config *cfg = deco->server ? deco->server->config : NULL;
+	int margin = cfg ? cfg->grip_margin : 0;
+	struct wm_view *view = deco->view;
+	if (margin <= 0 || deco->preset != WM_DECOR_NORMAL || deco->shaded ||
+	    deco->fixed_size ||
+	    (view && (view->maximized || view->fullscreen)))
+		return WM_DECOR_REGION_NONE;
+
+	if (fx < -margin || fx >= g->fw + margin || fy >= g->fh + margin)
+		return WM_DECOR_REGION_NONE;
+	bool right = fx >= g->fw / 2.0;
+	double in = right ? g->fw - fx : fx;	/* from the near side */
+	double up = g->fh - fy;			/* from the bottom */
+	int length = g->gw + g->bw;
+	int row = g->bw + (g->handle ? g->hh + g->bw : 0);
+	if ((up <= row && in < length) || (in <= g->bw && up < length))
+		return right ? WM_DECOR_REGION_GRIP_RIGHT :
+			WM_DECOR_REGION_GRIP_LEFT;
+	return WM_DECOR_REGION_NONE;
+}
+
+bool
+wm_decoration_in_grip_margin(struct wm_decoration *decoration,
+	double x, double y)
+{
+	int lx, ly;
+	if (!decoration || !decoration->tree ||
+	    !wlr_scene_node_coords(&decoration->tree->node, &lx, &ly))
+		return false;	/* hidden, or its window is */
+	struct frame_geom g;
+	frame_geometry(decoration, decoration->server ?
+		decoration->server->style : NULL, &g);
+	double fx = x - g.fx, fy = y - g.fy;
+	if (fx >= 0 && fy >= 0 && fx < g.fw && fy < g.fh)
+		return false;
+	return grip_near(decoration, &g, fx, fy) != WM_DECOR_REGION_NONE;
+}
+
 enum wm_decor_region
 wm_decoration_region_at(struct wm_decoration *decoration, double x, double y)
 {
@@ -1330,6 +1378,9 @@ wm_decoration_region_at(struct wm_decoration *decoration, double x, double y)
 		return WM_DECOR_REGION_LABEL;
 
 	double fx = x - g.fx, fy = y - g.fy;
+	enum wm_decor_region grip = grip_near(decoration, &g, fx, fy);
+	if (grip != WM_DECOR_REGION_NONE)
+		return grip;
 	if (fx < 0 || fy < 0 || fx >= g.fw || fy >= g.fh)
 		return WM_DECOR_REGION_NONE;
 	if (wm_decoration_button_at(decoration, x, y))

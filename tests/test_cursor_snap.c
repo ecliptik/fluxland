@@ -598,6 +598,7 @@ struct wm_config {
 	bool ignore_border;
 	bool tabs_attach_titlebar;
 	bool opaque_resize;
+	int grip_margin;
 	int edge_snap_threshold;
 	bool enable_window_snapping;
 	bool snap_layout_picker;
@@ -1611,6 +1612,10 @@ static struct wm_decor_button *wm_decoration_button_at(
 static enum wm_decor_region wm_decoration_region_at(
 	struct wm_decoration *d, double x, double y)
 	{ (void)d; (void)x; (void)y; return g_region; }
+static struct wm_decoration *g_in_margin[2];
+static bool wm_decoration_in_grip_margin(struct wm_decoration *d,
+	double x, double y)
+	{ (void)x; (void)y; return d == g_in_margin[0] || d == g_in_margin[1]; }
 static bool wm_decoration_has_titlebar(struct wm_decoration *d)
 	{ (void)d; return true; }
 static int wm_decoration_tab_at(struct wm_decoration *d, double x, double y)
@@ -3658,6 +3663,67 @@ test_handle_button_release_ends_move(void)
 	printf("  PASS: handle_button_release_ends_move\n");
 }
 
+/* gripMargin: the grip of the window on top, unless something is over it */
+static void
+test_view_at_grip_margin(void)
+{
+	setup();
+	/* scene > layer > a, b (over a); scene > panel (over the layer) */
+	struct wlr_scene_tree *scene = &test_server.scene->tree;
+	struct wlr_scene_tree layer = {0}, a_tree = {0}, b_tree = {0};
+	struct wlr_scene_tree panel = {0};
+	wl_list_init(&scene->children);
+	wl_list_init(&layer.children);
+	layer.node.parent = panel.node.parent = scene;
+	a_tree.node.parent = b_tree.node.parent = &layer;
+	wl_list_insert(scene->children.prev, &layer.node.link);
+	wl_list_insert(scene->children.prev, &panel.node.link);
+	wl_list_insert(layer.children.prev, &a_tree.node.link);
+	wl_list_insert(layer.children.prev, &b_tree.node.link);
+	struct wm_decoration da = {0}, db = {0};
+	struct wm_view a = { .server = &test_server, .decoration = &da,
+		.scene_tree = &a_tree };
+	struct wm_view b = { .server = &test_server, .decoration = &db,
+		.scene_tree = &b_tree };
+	a_tree.node.data = &a;
+	b_tree.node.data = &b;
+	wl_list_insert(&test_server.views, &a.link);
+	wl_list_insert(&test_server.views, &b.link);
+	struct wlr_scene_buffer in_a = {0}, in_b = {0}, in_panel = {0};
+	in_a.node.type = in_b.node.type = in_panel.node.type =
+		WLR_SCENE_NODE_RECT;
+	in_a.node.parent = &a_tree;
+	in_b.node.parent = &b_tree;
+	in_panel.node.parent = &panel;
+
+	struct wlr_surface *surface = NULL;
+	double sx, sy;
+#define AT() view_at(&test_server, 10, 10, &surface, &sx, &sy)
+	g_in_margin[0] = &da;
+	g_node_at = NULL;
+	assert(AT() == NULL);		/* off */
+	test_config.grip_margin = 8;
+	assert(AT() == &a);		/* over the desktop */
+	g_node_at = &in_b.node;
+	assert(AT() == &b);		/* b covers it */
+	g_node_at = &in_panel.node;
+	assert(AT() == NULL);		/* so does the panel */
+	g_in_margin[0] = &db;
+	g_node_at = &in_a.node;
+	assert(AT() == &b);		/* b's, over a */
+	g_in_margin[1] = &da;
+	g_node_at = NULL;
+	assert(AT() == &b);		/* both: the one on top */
+	wl_list_remove(&a.link);
+	wl_list_insert(&test_server.views, &a.link);
+	assert(AT() == &b);
+#undef AT
+	g_in_margin[0] = g_in_margin[1] = NULL;
+	wl_list_remove(&a.link);
+	wl_list_remove(&b.link);
+	printf("  PASS: view_at_grip_margin\n");
+}
+
 /* The cursor over a frame: a corner on the grips, else the arrow; the
  * client's own over its surface */
 static void
@@ -4460,6 +4526,7 @@ main(void)
 	/* button release with interactive modes */
 	test_handle_button_release_ends_move();
 	test_cursor_image();
+	test_view_at_grip_margin();
 	test_handle_button_release_wireframe_resize();
 	test_handle_button_release_wireframe_move();
 	test_handle_button_release_snap_zone();

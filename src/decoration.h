@@ -177,9 +177,12 @@ struct wm_decor_button *wm_decoration_button_at(
 	struct wm_decoration *decoration, double x, double y);
 
 /*
- * Determine what region was clicked at (x, y) relative to the
- * decoration tree.
+ * session.screen0.gripMargin: whether (x, y), as in region_at, is outside
+ * the frame and near enough to a bottom corner to take its grip.
  */
+bool wm_decoration_in_grip_margin(struct wm_decoration *decoration,
+	double x, double y);
+
 /*
  * Whether the frame has a titlebar: its top border is then the titlebar's
  * for the pointer (it is joined to it, and a window at the top of the screen
@@ -187,6 +190,10 @@ struct wm_decor_button *wm_decoration_button_at(
  */
 bool wm_decoration_has_titlebar(struct wm_decoration *decoration);
 
+/*
+ * Determine what region was clicked at (x, y) relative to the
+ * decoration tree.
+ */
 enum wm_decor_region wm_decoration_region_at(
 	struct wm_decoration *decoration, double x, double y);
 

@@ -72,6 +72,65 @@ wm_pointer_on_toolbar(struct wm_server *server, double lx, double ly)
 	return !(view && view->fullscreen);
 }
 
+/* Whether node a is drawn over node b, both in the scene. A node is not
+ * over what it holds, or is held by. */
+static bool
+node_over(struct wlr_scene_node *a, struct wlr_scene_node *b)
+{
+	int da = 0, db = 0;
+	for (struct wlr_scene_tree *t = a->parent; t; t = t->node.parent)
+		da++;
+	for (struct wlr_scene_tree *t = b->parent; t; t = t->node.parent)
+		db++;
+	for (; da > db; da--)
+		a = &a->parent->node;
+	for (; db > da; db--)
+		b = &b->parent->node;
+	if (a == b)
+		return false;
+	while (a->parent != b->parent) {
+		a = &a->parent->node;
+		b = &b->parent->node;
+	}
+	if (!a->parent)
+		return false;
+	struct wlr_scene_node *n;
+	wl_list_for_each(n, &a->parent->children, link) {
+		if (n == b)
+			return true;	/* the later ones are over it */
+		if (n == a)
+			return false;
+	}
+	return false;
+}
+
+/*
+ * session.screen0.gripMargin: the window whose grip is taken from outside
+ * its frame at (lx, ly), if nothing is over it there (node: what is at that
+ * point, or NULL). Found here rather than by a node of its own, which would
+ * count in the size of the window's captures.
+ */
+static struct wm_view *
+grip_margin_view(struct wm_server *server, struct wlr_scene_node *node,
+	double lx, double ly)
+{
+	if (!server->config || server->config->grip_margin <= 0)
+		return NULL;
+	struct wm_view *top = NULL, *v;
+	wl_list_for_each(v, &server->views, link) {
+		if (!v->decoration || !v->scene_tree ||
+		    !wm_decoration_in_grip_margin(v->decoration, lx - v->x,
+			ly - v->y))
+			continue;
+		if (node && !node_over(&v->scene_tree->node, node))
+			continue;
+		if (!top || node_over(&v->scene_tree->node,
+				&top->scene_tree->node))
+			top = v;
+	}
+	return top;
+}
+
 /*
  * Find the view under the cursor, returning the surface and
  * surface-local coordinates. Returns NULL if no view is found.
@@ -82,6 +141,12 @@ view_at(struct wm_server *server, double lx, double ly,
 {
 	struct wlr_scene_node *node =
 		wlr_scene_node_at(&server->scene->tree.node, lx, ly, sx, sy);
+	struct wm_view *near = grip_margin_view(server, node, lx, ly);
+	if (near) {
+		if (surface)
+			*surface = NULL;
+		return near;
+	}
 	if (!node || (node->type != WLR_SCENE_NODE_BUFFER &&
 	    node->type != WLR_SCENE_NODE_RECT)) {
 		return NULL;

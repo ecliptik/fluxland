@@ -232,6 +232,7 @@ struct wm_config {
 	/* Window behavior */
 	bool opaque_move;
 	bool opaque_resize;
+	int grip_margin;		/* gripMargin: pixels around the grips */
 	int edge_snap_threshold;
 
 	/* Placement */

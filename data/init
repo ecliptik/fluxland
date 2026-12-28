@@ -60,6 +60,10 @@ session.screen0.edgeSnapThreshold: 10
 #   UnderMousePlacement  - center new windows under the cursor
 session.screen0.windowPlacement: RowSmartPlacement
 
+# Take the grips (resizing by a bottom corner) from this many pixels
+# outside the window too, whatever the style's handle height
+# session.screen0.gripMargin: 8
+
 # -------------------------------------------------------------------
 # Toolbar
 # -------------------------------------------------------------------

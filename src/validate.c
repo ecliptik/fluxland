@@ -300,6 +300,7 @@ static const struct init_key_spec init_keys[] = {
 	/* Window behavior */
 	{"session.screen0.opaqueMove", VT_BOOL, 0, 0, NULL},
 	{"session.screen0.opaqueResize", VT_BOOL, 0, 0, NULL},
+	{"session.screen0.gripMargin", VT_INT, 0, 100, NULL},
 	{"session.screen0.edgeSnapThreshold", VT_INT, 0, 1000, NULL},
 	{"session.screen0.fullMaximization", VT_BOOL, 0, 0, NULL},
 	{"session.screen0.maxDisableMove", VT_BOOL, 0, 0, NULL},

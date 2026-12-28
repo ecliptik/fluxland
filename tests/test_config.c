@@ -54,6 +54,7 @@ test_create_destroy(void)
 	assert(c->focus_new_windows == true);
 	assert(c->opaque_move == true);
 	assert(c->opaque_resize == false);
+	assert(c->grip_margin == 0);
 	assert(c->edge_snap_threshold == 10);
 	assert(c->placement_policy == WM_PLACEMENT_ROW_SMART);
 	assert(c->toolbar_visible == true);
@@ -137,6 +138,7 @@ test_load_basic(void)
 		"session.screen0.clickRaises: false\n"
 		"session.screen0.opaqueMove: false\n"
 		"session.screen0.opaqueResize: true\n"
+		"session.screen0.gripMargin: 8\n"
 		"session.screen0.edgeSnapThreshold: 20\n"
 		"session.screen0.toolbar.visible: false\n"
 		"session.autoRaiseDelay: 100\n"
@@ -153,6 +155,7 @@ test_load_basic(void)
 	assert(c->click_raises == false);
 	assert(c->opaque_move == false);
 	assert(c->opaque_resize == true);
+	assert(c->grip_margin == 8);
 	assert(c->edge_snap_threshold == 20);
 	assert(c->toolbar_visible == false);
 	assert(c->auto_raise_delay_ms == 100);

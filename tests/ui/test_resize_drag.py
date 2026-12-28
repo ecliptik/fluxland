@@ -66,3 +66,64 @@ def test_grip_drag_follows_the_pointer(comp):
     finally:
         ipc.command("CloseAllWindows")
         ipc.close()
+
+
+def test_grip_margin(comp):
+    """gripMargin: the corner is taken from outside the window too, and from
+    there the window under it isn't."""
+    ipc = FluxlandIPC(socket_path=comp.socket_path)
+    init = os.path.join(comp.config_dir, "init")
+    with open(init) as f:
+        before_init = f.read()
+    try:
+        def open_window(app_id, size):
+            ipc.command(f"Exec foot --app-id {app_id} -W {size}")
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
+                win = ipc.get_window_by_app_id(app_id)
+                if win and win["width"] > 0:
+                    return
+                time.sleep(0.1)
+            pytest.fail("the window did not open")
+
+        def frame(app_id):
+            return ipc.get_window_by_app_id(app_id)["frame"]
+
+        open_window("under", "90x24")
+        ipc.command("MoveTo 40 40")
+        open_window("over", "40x8")
+        ipc.command("MoveTo 80 80")
+        time.sleep(SETTLE)
+
+        def drag():
+            f = frame("over")
+            x, y = f["x"] + f["width"] + 5, f["y"] + f["height"] + 5
+            InputDriver(env=comp.client_env).drag(x, y, x + 160, y + 100)
+            time.sleep(SETTLE)
+
+        over, under = frame("over"), frame("under")
+        drag()
+        assert frame("over") == over
+        ipc.command("Raise")
+
+        with open(init, "a") as f:
+            f.write("\nsession.screen0.gripMargin: 8\n")
+        ipc.command("Reconfigure")
+        time.sleep(SETTLE)
+        # Over again, if the drag before raised the one under it
+        if ipc.get_focused_window()["app_id"] != "over":
+            ipc.command("NextWindow")
+            time.sleep(SETTLE)
+        assert ipc.get_focused_window()["app_id"] == "over"
+        drag()
+        after = frame("over")
+        assert (after["x"], after["y"]) == (over["x"], over["y"])
+        assert 70 <= after["width"] - over["width"] <= 90, (over, after)
+        assert 30 <= after["height"] - over["height"] <= 70, (over, after)
+        assert frame("under") == under
+    finally:
+        with open(init, "w") as f:
+            f.write(before_init)
+        ipc.command("Reconfigure")
+        ipc.command("CloseAllWindows")
+        ipc.close()

@@ -679,6 +679,7 @@ config_create(void)
 	config->tabs_attach_titlebar = false;
 	config->opaque_move = true;
 	config->opaque_resize = false;
+	config->grip_margin = 0;
 	config->edge_snap_threshold = 10;
 	config->placement_policy = WM_PLACEMENT_ROW_SMART;
 	config->toolbar_visible = true;
@@ -874,6 +875,11 @@ apply_window_config(struct wm_config *config, struct rc_database *db)
 		rc_get_bool(db, "session.screen0.opaqueMove", true);
 	config->opaque_resize =
 		rc_get_bool(db, "session.screen0.opaqueResize", false);
+	config->grip_margin = rc_get_int(db, "session.screen0.gripMargin", 0);
+	if (config->grip_margin < 0)
+		config->grip_margin = 0;
+	if (config->grip_margin > 100)
+		config->grip_margin = 100;
 	config->edge_snap_threshold =
 		rc_get_int(db, "session.screen0.edgeSnapThreshold", 10);
 

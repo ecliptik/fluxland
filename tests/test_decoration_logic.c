@@ -330,6 +330,7 @@ struct wm_config {
 	bool tabs_intitlebar;
 	bool tabs_use_pixmap;
 	int tab_padding;
+	int grip_margin;
 	int tab_width;
 	int tab_placement;
 };
@@ -349,7 +350,7 @@ struct wm_view {
 	struct wm_tab_group *tab_group;
 	struct wl_list tab_link;
 	struct wm_decoration *decoration;
-	bool sticky, fullscreen;
+	bool sticky, fullscreen, maximized;
 	bool no_decoration;
 	int deco_hint;
 	bool motif_buttons_set;
@@ -383,6 +384,12 @@ struct wm_server {
 };
 
 /* --- Stub wlroots functions --- */
+
+static bool wlr_scene_node_coords(struct wlr_scene_node *node, int *lx, int *ly)
+{
+	*lx = *ly = 0;
+	return node->enabled;
+}
 
 static void wlr_buffer_init(struct wlr_buffer *buf,
 	const struct wlr_buffer_impl *impl, int w, int h)
@@ -1152,6 +1159,68 @@ test_region_at_titlebar(void)
 
 	free_test_decoration(deco);
 	printf("  PASS: region_at_titlebar\n");
+}
+
+/* session.screen0.gripMargin */
+static void
+test_region_at_grip_margin(void)
+{
+	setup();
+	/* The frame is 802 by 630, its handle's row the last 8 */
+	struct wm_decoration *deco = make_test_decoration(WM_DECOR_NORMAL, 800, 600);
+
+	/* Without it, as Fluxbox: the border isn't the grip's */
+	assert(wm_decoration_region_at(deco, 790, 625) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 790, 629) == WM_DECOR_REGION_BORDER_BOTTOM);
+	assert(wm_decoration_region_at(deco, 805, 632) == WM_DECOR_REGION_NONE);
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+
+	test_config.grip_margin = 8;
+	struct wlr_scene_tree tree = {0};
+	tree.node.enabled = true;
+	deco->tree = &tree;
+	/* Outside, below and beside, and the border */
+	assert(wm_decoration_region_at(deco, 805, 632) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 809, 637) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 805, 615) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 790, 629) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 801, 615) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, -5, 632) == WM_DECOR_REGION_GRIP_LEFT);
+	assert(wm_decoration_region_at(deco, 0, 615) == WM_DECOR_REGION_GRIP_LEFT);
+	assert(wm_decoration_in_grip_margin(deco, 805, 632));
+	/* Not in the frame, whose nodes are found by themselves */
+	assert(!wm_decoration_in_grip_margin(deco, 790, 629));
+	/* No further, nor the client, nor the rest of the sides */
+	assert(wm_decoration_region_at(deco, 810, 632) == WM_DECOR_REGION_NONE);
+	assert(wm_decoration_region_at(deco, 805, 638) == WM_DECOR_REGION_NONE);
+	assert(wm_decoration_region_at(deco, 795, 615) == WM_DECOR_REGION_CLIENT);
+	assert(wm_decoration_region_at(deco, 805, 600) == WM_DECOR_REGION_NONE);
+	assert(wm_decoration_region_at(deco, 400, 632) == WM_DECOR_REGION_NONE);
+	assert(wm_decoration_region_at(deco, 400, 629) == WM_DECOR_REGION_BORDER_BOTTOM);
+	assert(wm_decoration_region_at(deco, 801, 300) == WM_DECOR_REGION_BORDER_RIGHT);
+
+	/* A style without a handle */
+	deco->handle_height = 0;
+	assert(wm_decoration_region_at(deco, 805, 625) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 790, 622) == WM_DECOR_REGION_GRIP_RIGHT);
+	deco->handle_height = 6;
+
+	/* Not a window that can't be, or isn't there */
+	test_view.maximized = true;
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+	test_view.maximized = false;
+	deco->fixed_size = true;
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+	deco->fixed_size = false;
+	deco->shaded = true;
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+	deco->shaded = false;
+	tree.node.enabled = false;
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+
+	deco->tree = NULL;
+	free_test_decoration(deco);
+	printf("  PASS: region_at_grip_margin\n");
 }
 
 /* A tooltip for the label's title only when it doesn't fit (six pixels a
@@ -3842,6 +3911,7 @@ main(void)
 
 	/* region_at */
 	test_region_at_titlebar();
+	test_region_at_grip_margin();
 	test_tooltip_at_label();
 	test_region_at_border_top();
 	test_region_at_border_bottom();
