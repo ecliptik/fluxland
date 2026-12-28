@@ -168,6 +168,8 @@ handle_new_virtual_pointer(struct wl_listener *listener, void *data)
 	/* Attach the virtual pointer to the cursor like a physical pointer */
 	wlr_cursor_attach_input_device(server->cursor,
 		&event->new_pointer->pointer.base);
+	/* It may be the first input device there is */
+	wm_input_update_capabilities(server, false);
 	wlr_log(WLR_INFO, "%s", "new virtual pointer");
 }
 

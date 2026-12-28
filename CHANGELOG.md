@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as it is let go over the button: more than 3 pixels and the click was lost,
   which on a clickpad made the close button fail at times
 - `session.tabPadding` works: it was read and did nothing
+- Programs are told that there is a pointer when the only one is virtual (a
+  remote desktop's, on a machine without a mouse): they ignored it
 
 ## [2.0.4] - 2026-12-27
 
