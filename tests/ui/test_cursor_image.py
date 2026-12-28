@@ -3,6 +3,7 @@ of its frame, the client's own over its surface -- also once a move or a
 resize is over."""
 
 import os
+import struct
 import subprocess
 import time
 
@@ -20,13 +21,42 @@ pytestmark = pytest.mark.skipif(
     not _find_test_pointer(), reason="fluxland-test-pointer is not built")
 
 
+def write_cursor(path, covers):
+    """An Xcursor file of one 24x24 image, the hot spot in the middle, white
+    where covers(x, y) and nothing elsewhere."""
+    size = 24
+    pixels = [0xffffffff if covers(x - 12, y - 12) else 0
+              for y in range(size) for x in range(size)]
+    image = 0xfffd0002
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4s3I", b"Xcur", 16, 0x10000, 1))
+        f.write(struct.pack("<3I", image, size, 28))
+        f.write(struct.pack("<9I", 36, image, size, 1, size, size, 12, 12, 0))
+        f.write(struct.pack(f"<{size * size}I", *pixels))
+
+
 @pytest.fixture(scope="module")
-def comp():
+def comp(tmp_path_factory):
+    # A theme of our own: on a machine without one the terminal may not set
+    # its cursor. With the old names too, which its version may look for.
+    icons = tmp_path_factory.mktemp("icons")
+    cursors = icons / "default" / "cursors"
+    cursors.mkdir(parents=True)
+    for name, covers in {
+        "default": lambda x, y: -8 <= x < 0 and -8 <= y < 0,
+        "text": lambda x, y: -1 <= x <= 1 and 1 <= y <= 9,
+        "se-resize": lambda x, y: 1 < x < 9 and -9 < y < -1,
+        "all-scroll": lambda x, y: -9 < x < -1 and 1 < y < 9,
+    }.items():
+        write_cursor(cursors / name, covers)
+    write_cursor(cursors / "left_ptr", lambda x, y: -8 <= x < 0 and -8 <= y < 0)
+    write_cursor(cursors / "xterm", lambda x, y: -1 <= x <= 1 and 1 <= y <= 9)
+
     mgr = CompositorManager()
     mgr.start(config_set="default", headless=True, init_extra=[
         "session.screen0.toolbar.visible: false",
         "session.screen0.opaqueResize: true",
-    ])
+    ], extra_env={"XCURSOR_PATH": str(icons), "XCURSOR_THEME": "default"})
     with open(os.path.join(mgr.config_dir, "keys"), "w") as f:
         f.write("OnRightGrip Move1 :StartResizing bottomright\n"
                 "OnTitlebar Move1 :StartMoving\n")
