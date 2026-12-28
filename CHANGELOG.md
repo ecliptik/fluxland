@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-28
+
 ### Fixed
 - Changes of the screen's colours (redshift, gammastep, wlsunset) no longer
   fail when they come while a frame is being shown: the program lost its
