@@ -84,4 +84,7 @@ bool wm_run_needs_terminal(const char *program, bool has_arguments);
 /* A string as one word for the shell, in a new string */
 char *wm_run_quote(const char *s);
 
+/* The path of a file:// URI, in a new string; NULL when it isn't one */
+char *wm_run_uri_path(const char *uri);
+
 #endif /* WM_RUN_DIALOG_H */

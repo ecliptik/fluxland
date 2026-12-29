@@ -22,6 +22,8 @@
 #include <cairo.h>
 #include <errno.h>
 #include <getopt.h>
+#include <linux/input-event-codes.h>
+#include <locale.h>
 #include <poll.h>
 #include <pango/pangocairo.h>
 #include <signal.h>
@@ -37,13 +39,24 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 
+#ifdef WM_HAS_SYSTRAY
+#include <systemd/sd-bus.h>
+#endif
+
+#include "cursor-shape-v1-client-protocol.h"
+#include "i18n.h"
 #include "run_dialog.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #define WIDTH 200
+#define ARROW_WIDTH 16
+#define LIST_ROWS 10
+#define GAP 4		/* around the buttons */
 #define TEXT_MAX 1024
 #define DEFAULT_FONT "Sans 12"
+
+enum { BUTTON_OK, BUTTON_CANCEL, BUTTON_BROWSE, BUTTONS };
 
 struct app {
 	struct wl_display *display;
@@ -53,6 +66,9 @@ struct app {
 	struct zxdg_decoration_manager_v1 *deco_manager;
 	struct wl_seat *seat;
 	struct wl_keyboard *keyboard;
+	struct wl_pointer *pointer;
+	struct wp_cursor_shape_manager_v1 *shape_manager;
+	struct wp_cursor_shape_device_v1 *shape_device;
 	struct wl_surface *surface;
 	struct xdg_surface *xdg_surface;
 	struct xdg_toplevel *toplevel;
@@ -68,7 +84,9 @@ struct app {
 	xkb_keycode_t held;
 
 	PangoFontDescription *font;
-	int height;
+	int width, height, line_height;
+	int nbuttons;		/* 0: only the line */
+	int scroll;		/* of the text, as drawn */
 	bool configured, closing;
 
 	/* The line */
@@ -84,9 +102,45 @@ struct app {
 
 	const char *terminal;	/* NULL: the one there is */
 	bool persist;		/* running a line doesn't close the window */
+
+	/* The pointer: where, over the list or the window, on which button
+	 * (-1: none), and what a press began */
+	double pointer_x, pointer_y;
+	bool on_list, dragging;
+	int hover, pressed;
+	uint32_t serial, enter_serial;
+
+	/* The lines run before, dropped down from the arrow */
+	struct {
+		struct wl_surface *surface;
+		struct xdg_surface *xdg_surface;
+		struct xdg_popup *popup;	/* NULL: closed */
+		bool configured;
+		int rows, first, current;	/* current: -1, none */
+		double scrolled;
+	} list;
+
+#ifdef WM_HAS_SYSTRAY
+	sd_bus *bus;
+	sd_bus_slot *browse_slot;	/* a file is being chosen */
+	unsigned browse_count;
+#endif
 };
 
 /* --- Drawing --- */
+
+static const char *
+button_label(const struct app *app, int i)
+{
+	switch (i) {
+	case BUTTON_OK:
+		return _("OK");
+	case BUTTON_CANCEL:
+		return app->persist ? _("Close") : _("Cancel");
+	default:
+		return _("Browse");
+	}
+}
 
 static PangoLayout *
 make_layout(cairo_t *cr, struct app *app, const char *text, size_t len)
@@ -117,60 +171,291 @@ static const struct wl_buffer_listener buffer_listener = {
 	.release = buffer_release,
 };
 
-static void
-draw(struct app *app)
-{
-	if (!app->configured)
-		return;
-	int w = WIDTH, h = app->height, stride = w * 4;
-	size_t size = (size_t)stride * h;
-	int fd = memfd_create("fluxland-run", MFD_CLOEXEC);
-	if (fd < 0 || ftruncate(fd, (off_t)size) < 0)
-		return;
-	void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (data == MAP_FAILED) {
-		close(fd);
-		return;
-	}
-	cairo_surface_t *surface = cairo_image_surface_create_for_data(data,
-		CAIRO_FORMAT_ARGB32, w, h, stride);
-	cairo_t *cr = cairo_create(surface);
-	cairo_set_source_rgb(cr, 1, 1, 1);
-	cairo_paint(cr);
+/* What a surface shows next, being drawn */
+struct canvas {
+	int w, h, fd;
+	size_t size;
+	void *data;
+	cairo_surface_t *surface;
+	cairo_t *cr;
+};
 
-	/* The line, scrolled to keep the cursor in */
+static bool
+canvas_begin(struct canvas *c, int w, int h)
+{
+	int stride = w * 4;
+	*c = (struct canvas){ .w = w, .h = h, .size = (size_t)stride * h };
+	c->fd = memfd_create("fluxland-run", MFD_CLOEXEC);
+	if (c->fd < 0)
+		return false;
+	if (ftruncate(c->fd, (off_t)c->size) == 0)
+		c->data = mmap(NULL, c->size, PROT_READ | PROT_WRITE,
+			MAP_SHARED, c->fd, 0);
+	if (!c->data || c->data == MAP_FAILED) {
+		close(c->fd);
+		return false;
+	}
+	c->surface = cairo_image_surface_create_for_data(c->data,
+		CAIRO_FORMAT_ARGB32, w, h, stride);
+	c->cr = cairo_create(c->surface);
+	return true;
+}
+
+static void
+canvas_show(struct canvas *c, struct app *app, struct wl_surface *surface)
+{
+	cairo_destroy(c->cr);
+	cairo_surface_destroy(c->surface);
+	struct wl_shm_pool *pool = wl_shm_create_pool(app->shm, c->fd,
+		(int)c->size);
+	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, c->w,
+		c->h, c->w * 4, WL_SHM_FORMAT_ARGB8888);
+	wl_shm_pool_destroy(pool);
+	munmap(c->data, c->size);
+	close(c->fd);
+	wl_buffer_add_listener(buffer, &buffer_listener, NULL);
+	wl_surface_attach(surface, buffer, 0, 0);
+	wl_surface_damage_buffer(surface, 0, 0, c->w, c->h);
+	wl_surface_commit(surface);
+}
+
+static void
+fill_rect(cairo_t *cr, const double rgb[3], double x, double y, double w,
+	double h)
+{
+	cairo_set_source_rgb(cr, rgb[0], rgb[1], rgb[2]);
+	cairo_rectangle(cr, x, y, w, h);
+	cairo_fill(cr);
+}
+
+static const double white[3] = { 1, 1, 1 }, black[3] = { 0, 0, 0 },
+	selected[3] = { 0.68, 0.80, 0.96 }, plain[3] = { 0.90, 0.90, 0.90 },
+	raised[3] = { 0.97, 0.97, 0.97 }, sunken[3] = { 0.78, 0.78, 0.78 };
+
+/* The width of the line's text: up to the arrow that opens the list */
+static int
+text_width(const struct app *app)
+{
+	return app->width - ARROW_WIDTH;
+}
+
+/* Where a button is */
+static void
+button_box(const struct app *app, int i, int *x, int *y, int *w, int *h)
+{
+	*w = (app->width - GAP * (app->nbuttons + 1)) / app->nbuttons;
+	*x = GAP + i * (*w + GAP);
+	*y = app->line_height + GAP;
+	*h = app->height - *y - GAP;
+}
+
+static void
+draw_line(struct app *app, cairo_t *cr)
+{
+	int w = text_width(app), h = app->line_height;
+	fill_rect(cr, white, 0, 0, app->width, h);
+
+	/* The text, scrolled to keep the cursor in */
+	cairo_save(cr);
+	cairo_rectangle(cr, 0, 0, w, h);
+	cairo_clip(cr);
 	PangoRectangle logical;
 	PangoLayout *layout = make_layout(cr, app, app->text, app->len);
 	int cursor_x = index_x(layout, app->cursor);
 	int anchor_x = index_x(layout, app->anchor);
 	int scroll = cursor_x > w - 4 ? cursor_x - (w - 4) : 0;
-	if (anchor_x != cursor_x) {
-		cairo_set_source_rgb(cr, 0.68, 0.80, 0.96);
-		cairo_rectangle(cr, 2 - scroll +
-			(anchor_x < cursor_x ? anchor_x : cursor_x), 2,
-			abs(anchor_x - cursor_x), h - 4);
-		cairo_fill(cr);
-	}
+	app->scroll = scroll;
+	fill_rect(cr, selected, 2 - scroll +
+		(anchor_x < cursor_x ? anchor_x : cursor_x), 2,
+		abs(anchor_x - cursor_x), h - 4);
 	pango_layout_get_pixel_extents(layout, NULL, &logical);
 	cairo_set_source_rgb(cr, 0, 0, 0);
 	cairo_move_to(cr, 2 - scroll, (h - logical.height) / 2.0);
 	pango_cairo_show_layout(cr, layout);
 	g_object_unref(layout);
-	cairo_rectangle(cr, 2 + cursor_x - scroll, 2, 1, h - 4);
-	cairo_fill(cr);
-	cairo_destroy(cr);
-	cairo_surface_destroy(surface);
+	fill_rect(cr, black, 2 + cursor_x - scroll, 2, 1, h - 4);
+	cairo_restore(cr);
 
-	struct wl_shm_pool *pool = wl_shm_create_pool(app->shm, fd, (int)size);
-	struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, w, h,
-		stride, WL_SHM_FORMAT_ARGB8888);
-	wl_shm_pool_destroy(pool);
-	munmap(data, size);
-	close(fd);
-	wl_buffer_add_listener(buffer, &buffer_listener, NULL);
-	wl_surface_attach(app->surface, buffer, 0, 0);
-	wl_surface_damage_buffer(app->surface, 0, 0, w, h);
-	wl_surface_commit(app->surface);
+	/* The arrow, dim when there is nothing to list */
+	fill_rect(cr, plain, w, 0, ARROW_WIDTH, h);
+	double x = w + ARROW_WIDTH / 2.0, y = h / 2.0;
+	if (app->history.count == 0)
+		cairo_set_source_rgb(cr, 0.65, 0.65, 0.65);
+	else
+		cairo_set_source_rgb(cr, 0, 0, 0);
+	cairo_move_to(cr, x - 4, y - 2);
+	cairo_line_to(cr, x + 4, y - 2);
+	cairo_line_to(cr, x, y + 3);
+	cairo_fill(cr);
+}
+
+static void
+draw_buttons(struct app *app, cairo_t *cr)
+{
+	fill_rect(cr, plain, 0, app->line_height, app->width,
+		app->height - app->line_height);
+	for (int i = 0; i < app->nbuttons; i++) {
+		int x, y, w, h;
+		button_box(app, i, &x, &y, &w, &h);
+		bool over = app->hover == i;
+		fill_rect(cr, app->pressed == i && over ? sunken :
+			over && app->pressed < 0 ? white : raised, x, y, w, h);
+		cairo_set_source_rgb(cr, 0.5, 0.5, 0.5);
+		cairo_set_line_width(cr, 1);
+		cairo_rectangle(cr, x + 0.5, y + 0.5, w - 1, h - 1);
+		cairo_stroke(cr);
+		const char *label = button_label(app, i);
+		PangoRectangle logical;
+		PangoLayout *layout = make_layout(cr, app, label,
+			strlen(label));
+		pango_layout_get_pixel_extents(layout, NULL, &logical);
+		cairo_set_source_rgb(cr, 0, 0, 0);
+		cairo_move_to(cr, x + (w - logical.width) / 2,
+			y + (h - logical.height) / 2);
+		pango_cairo_show_layout(cr, layout);
+		g_object_unref(layout);
+	}
+}
+
+static void
+draw(struct app *app)
+{
+	struct canvas c;
+	if (!app->configured || !canvas_begin(&c, app->width, app->height))
+		return;
+	draw_line(app, c.cr);
+	if (app->nbuttons > 0)
+		draw_buttons(app, c.cr);
+	canvas_show(&c, app, app->surface);
+}
+
+/* --- The list of the lines run before, the newest on top --- */
+
+/* A row's line; the first row of all is 0 */
+static const char *
+list_line(const struct app *app, int row)
+{
+	return app->history.items[app->history.count - 1 - (size_t)row];
+}
+
+static void
+draw_list(struct app *app)
+{
+	struct canvas c;
+	int row_height = app->line_height;
+	if (!app->list.configured || !canvas_begin(&c, app->width,
+			app->list.rows * row_height + 2))
+		return;
+	fill_rect(c.cr, white, 0, 0, c.w, c.h);
+	for (int i = 0; i < app->list.rows; i++) {
+		int row = app->list.first + i;
+		const char *line = list_line(app, row);
+		if (row == app->list.current)
+			fill_rect(c.cr, selected, 1, 1 + i * row_height,
+				c.w - 2, row_height);
+		PangoLayout *layout = make_layout(c.cr, app, line,
+			strlen(line));
+		pango_layout_set_width(layout, (c.w - 6) * PANGO_SCALE);
+		pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+		pango_layout_set_single_paragraph_mode(layout, TRUE);
+		cairo_set_source_rgb(c.cr, 0, 0, 0);
+		cairo_move_to(c.cr, 3, 3 + i * row_height);
+		pango_cairo_show_layout(c.cr, layout);
+		g_object_unref(layout);
+	}
+	cairo_set_source_rgb(c.cr, 0.5, 0.5, 0.5);
+	cairo_set_line_width(c.cr, 1);
+	cairo_rectangle(c.cr, 0.5, 0.5, c.w - 1, c.h - 1);
+	cairo_stroke(c.cr);
+	canvas_show(&c, app, app->list.surface);
+}
+
+static void
+close_list(struct app *app)
+{
+	if (!app->list.popup)
+		return;
+	xdg_popup_destroy(app->list.popup);
+	xdg_surface_destroy(app->list.xdg_surface);
+	wl_surface_destroy(app->list.surface);
+	memset(&app->list, 0, sizeof(app->list));
+	app->on_list = false;
+}
+
+static void
+list_configure(void *data, struct xdg_surface *surface, uint32_t serial)
+{
+	struct app *app = data;
+	xdg_surface_ack_configure(surface, serial);
+	app->list.configured = true;
+	draw_list(app);
+}
+
+static const struct xdg_surface_listener list_surface_listener = {
+	.configure = list_configure,
+};
+
+static void
+popup_configure(void *data, struct xdg_popup *popup, int32_t x, int32_t y,
+	int32_t width, int32_t height)
+{
+	(void)data; (void)popup; (void)x; (void)y; (void)width; (void)height;
+}
+
+static void
+popup_done(void *data, struct xdg_popup *popup)
+{
+	(void)popup;
+	close_list(data);
+}
+
+static const struct xdg_popup_listener popup_listener = {
+	.configure = popup_configure,
+	.popup_done = popup_done,
+};
+
+static void
+open_list(struct app *app)
+{
+	if (app->list.popup || app->history.count == 0)
+		return;
+	app->list.rows = app->history.count < LIST_ROWS ?
+		(int)app->history.count : LIST_ROWS;
+	app->list.current = -1;
+	struct xdg_positioner *at = xdg_wm_base_create_positioner(app->wm_base);
+	xdg_positioner_set_size(at, app->width,
+		app->list.rows * app->line_height + 2);
+	xdg_positioner_set_anchor_rect(at, 0, 0, app->width, app->line_height);
+	xdg_positioner_set_anchor(at, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
+	xdg_positioner_set_gravity(at, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+	xdg_positioner_set_constraint_adjustment(at,
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y |
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X);
+	app->list.surface = wl_compositor_create_surface(app->compositor);
+	app->list.xdg_surface = xdg_wm_base_get_xdg_surface(app->wm_base,
+		app->list.surface);
+	xdg_surface_add_listener(app->list.xdg_surface,
+		&list_surface_listener, app);
+	app->list.popup = xdg_surface_get_popup(app->list.xdg_surface,
+		app->xdg_surface, at);
+	xdg_popup_add_listener(app->list.popup, &popup_listener, app);
+	xdg_positioner_destroy(at);
+	xdg_popup_grab(app->list.popup, app->seat, app->serial);
+	wl_surface_commit(app->list.surface);
+}
+
+/* Another row, kept in sight */
+static void
+list_move(struct app *app, int row)
+{
+	int count = (int)app->history.count;
+	row = row < 0 ? 0 : row >= count ? count - 1 : row;
+	app->list.current = row;
+	if (row < app->list.first)
+		app->list.first = row;
+	else if (row >= app->list.first + app->list.rows)
+		app->list.first = row - app->list.rows + 1;
+	draw_list(app);
 }
 
 /* --- Editing --- */
@@ -424,6 +709,148 @@ run_line(struct app *a)
 	free(line);
 }
 
+/* A row of the list chosen: its line, to be run or changed */
+static void
+list_take(struct app *a)
+{
+	if (a->list.current >= 0) {
+		set_line(a, list_line(a, a->list.current));
+		a->history_pos = a->history.count - 1 -
+			(size_t)a->list.current;
+	}
+	close_list(a);
+	draw(a);
+}
+
+/* --- Browse: a file, asked of the desktop portal --- */
+
+#ifdef WM_HAS_SYSTRAY	/* there is sd-bus */
+#define PORTAL "org.freedesktop.portal.Desktop"
+
+static int
+browse_response(sd_bus_message *m, void *data, sd_bus_error *error)
+{
+	struct app *a = data;
+	(void)error;
+	uint32_t response = 2;
+	const char *key, *uri = NULL;
+	if (sd_bus_message_read(m, "u", &response) >= 0 && response == 0 &&
+	    sd_bus_message_enter_container(m, 'a', "{sv}") >= 0) {
+		while (!uri && sd_bus_message_enter_container(m, 'e', "sv") > 0) {
+			sd_bus_message_read(m, "s", &key);
+			if (strcmp(key, "uris") == 0) {
+				sd_bus_message_enter_container(m, 'v', "as");
+				sd_bus_message_enter_container(m, 'a', "s");
+				if (sd_bus_message_read(m, "s", &uri) <= 0)
+					break;
+			} else {
+				sd_bus_message_skip(m, "v");
+				sd_bus_message_exit_container(m);
+			}
+		}
+	}
+	char *path = uri ? wm_run_uri_path(uri) : NULL;
+	char *word = path ? wm_run_quote(path) : NULL;
+	if (word) {
+		set_line(a, word);
+		draw(a);
+	}
+	free(word);
+	free(path);
+	a->browse_slot = sd_bus_slot_unref(a->browse_slot);
+	return 0;
+}
+
+static int
+browse_asked(sd_bus_message *m, void *data, sd_bus_error *error)
+{
+	struct app *a = data;
+	(void)error;
+	if (sd_bus_message_is_method_error(m, NULL)) {
+		fprintf(stderr, "fluxland-run: no file to choose from the "
+			"desktop portal: %s\n",
+			sd_bus_message_get_error(m)->message);
+		a->browse_slot = sd_bus_slot_unref(a->browse_slot);
+	}
+	return 0;
+}
+
+static void
+browse(struct app *a)
+{
+	if (a->browse_slot)	/* it is open already */
+		return;
+	const char *name;
+	if ((!a->bus && sd_bus_open_user(&a->bus) < 0) ||
+	    sd_bus_get_unique_name(a->bus, &name) < 0) {
+		fprintf(stderr, "fluxland-run: no session bus to ask the "
+			"desktop portal for a file on\n");
+		a->bus = sd_bus_close_unref(a->bus);
+		return;
+	}
+	/* The answer comes from an object named after us and the token */
+	char sender[64], token[32], path[160];
+	snprintf(sender, sizeof(sender), "%s", name + 1);
+	for (char *p = sender; *p; p++)
+		if (*p == '.')
+			*p = '_';
+	snprintf(token, sizeof(token), "run%u", ++a->browse_count);
+	snprintf(path, sizeof(path),
+		"/org/freedesktop/portal/desktop/request/%s/%s", sender, token);
+	if (sd_bus_match_signal(a->bus, &a->browse_slot, PORTAL, path,
+			"org.freedesktop.portal.Request", "Response",
+			browse_response, a) < 0 ||
+	    sd_bus_call_method_async(a->bus, NULL, PORTAL,
+			"/org/freedesktop/portal/desktop",
+			"org.freedesktop.portal.FileChooser", "OpenFile",
+			browse_asked, a, "ssa{sv}", "", _("Choose a program"),
+			1, "handle_token", "s", token) < 0)
+		a->browse_slot = sd_bus_slot_unref(a->browse_slot);
+}
+
+/* What came on the bus, and how long poll() may wait for more (ms) */
+static int
+process_bus(struct app *a)
+{
+	if (!a->bus)
+		return -1;
+	int r;
+	while ((r = sd_bus_process(a->bus, NULL)) > 0)
+		;
+	uint64_t until;
+	if (r < 0) {	/* the bus is gone */
+		a->browse_slot = sd_bus_slot_unref(a->browse_slot);
+		a->bus = sd_bus_close_unref(a->bus);
+		return -1;
+	}
+	if (sd_bus_get_timeout(a->bus, &until) < 0 || until == UINT64_MAX)
+		return -1;
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	uint64_t now = (uint64_t)ts.tv_sec * 1000000 +
+		(uint64_t)ts.tv_nsec / 1000;
+	return until <= now ? 0 : (int)((until - now) / 1000 + 1);
+}
+#endif
+
+static void
+press_button(struct app *a, int i)
+{
+	switch (i) {
+	case BUTTON_OK:
+		run_line(a);
+		break;
+	case BUTTON_CANCEL:
+		a->closing = true;
+		break;
+#ifdef WM_HAS_SYSTRAY
+	case BUTTON_BROWSE:
+		browse(a);
+		break;
+#endif
+	}
+}
+
 /* One key press (or repeat): true when the line changed */
 static void
 handle_key(struct app *a, xkb_keycode_t code)
@@ -442,6 +869,27 @@ handle_key(struct app *a, xkb_keycode_t code)
 
 	if (sym != XKB_KEY_Tab && a->ncands > 0)
 		forget_candidates(a);
+	if (a->list.popup) {
+		int row = a->list.current;
+		switch (sym) {
+		case XKB_KEY_Up:
+		case XKB_KEY_KP_Up:
+			list_move(a, row - 1);
+			return;
+		case XKB_KEY_Down:
+		case XKB_KEY_KP_Down:
+			list_move(a, row + 1);
+			return;
+		case XKB_KEY_Return:
+		case XKB_KEY_KP_Enter:
+			list_take(a);
+			return;
+		case XKB_KEY_Escape:
+			close_list(a);
+			return;
+		}
+		close_list(a);
+	}
 	switch (sym) {
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
@@ -459,6 +907,10 @@ handle_key(struct app *a, xkb_keycode_t code)
 		break;
 	case XKB_KEY_Down:
 	case XKB_KEY_KP_Down:
+		if (alt) {
+			open_list(a);
+			return;
+		}
 		browse_history(a, 1);
 		break;
 	case XKB_KEY_BackSpace:
@@ -580,7 +1032,7 @@ keyboard_key(void *data, struct wl_keyboard *kb, uint32_t serial,
 	uint32_t time, uint32_t key, uint32_t state)
 {
 	struct app *a = data;
-	(void)kb; (void)serial; (void)time;
+	(void)kb; (void)time;
 	if (!a->xkb_state)
 		return;
 	xkb_keycode_t code = key + 8;
@@ -589,6 +1041,7 @@ keyboard_key(void *data, struct wl_keyboard *kb, uint32_t serial,
 			stop_repeat(a);
 		return;
 	}
+	a->serial = serial;
 	handle_key(a, code);
 	if (a->repeat_rate > 0 && !a->closing &&
 	    xkb_keymap_key_repeats(a->keymap, code)) {
@@ -629,6 +1082,210 @@ static const struct wl_keyboard_listener keyboard_listener = {
 	.repeat_info = keyboard_repeat_info,
 };
 
+/* --- wl_pointer --- */
+
+/* The byte of the text at x: the nearer edge of the character there */
+static size_t
+index_at(struct app *a, double x)
+{
+	cairo_surface_t *surface = cairo_image_surface_create(
+		CAIRO_FORMAT_ARGB32, 1, 1);
+	cairo_t *cr = cairo_create(surface);
+	PangoLayout *layout = make_layout(cr, a, a->text, a->len);
+	int index = 0, trailing = 0;
+	pango_layout_xy_to_index(layout,
+		(int)((x - 2 + a->scroll) * PANGO_SCALE), 0, &index,
+		&trailing);
+	size_t at = (size_t)index;
+	while (trailing-- > 0)
+		at = utf8_next(a->text, a->len, at);
+	g_object_unref(layout);
+	cairo_destroy(cr);
+	cairo_surface_destroy(surface);
+	return at < a->len ? at : a->len;
+}
+
+static bool
+over_text(const struct app *a)
+{
+	return !a->on_list && a->pointer_y < a->line_height &&
+		a->pointer_x < text_width(a);
+}
+
+static int
+button_at(const struct app *a, double px, double py)
+{
+	for (int i = 0; i < a->nbuttons && !a->on_list; i++) {
+		int x, y, w, h;
+		button_box(a, i, &x, &y, &w, &h);
+		if (px >= x && px < x + w && py >= y && py < y + h)
+			return i;
+	}
+	return -1;
+}
+
+/* Another place of the pointer: what is under it, and its shape */
+static void
+pointer_moved(struct app *a, wl_fixed_t x, wl_fixed_t y)
+{
+	a->pointer_x = wl_fixed_to_double(x);
+	a->pointer_y = wl_fixed_to_double(y);
+	if (a->shape_device)
+		wp_cursor_shape_device_v1_set_shape(a->shape_device,
+			a->enter_serial, a->dragging || over_text(a) ?
+			WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT :
+			WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+	if (a->dragging) {
+		a->cursor = index_at(a, a->pointer_x);
+		draw(a);
+	} else if (a->on_list) {
+		int row = ((int)a->pointer_y - 1) / a->line_height;
+		if (row < a->list.rows && a->list.first + row !=
+				a->list.current)
+			list_move(a, a->list.first + row);
+	} else {
+		int hover = button_at(a, a->pointer_x, a->pointer_y);
+		if (hover != a->hover) {
+			a->hover = hover;
+			draw(a);
+		}
+	}
+}
+
+static void
+pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
+	struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
+{
+	struct app *a = data;
+	(void)pointer;
+	a->enter_serial = serial;
+	a->on_list = surface && surface == a->list.surface;
+	pointer_moved(a, x, y);
+}
+
+static void
+pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
+	struct wl_surface *surface)
+{
+	struct app *a = data;
+	(void)pointer; (void)serial; (void)surface;
+	a->on_list = a->dragging = false;
+	if (a->hover >= 0) {
+		a->hover = -1;
+		draw(a);
+	}
+}
+
+static void
+pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
+	wl_fixed_t x, wl_fixed_t y)
+{
+	(void)pointer; (void)time;
+	pointer_moved(data, x, y);
+}
+
+static void
+pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial,
+	uint32_t time, uint32_t button, uint32_t state)
+{
+	struct app *a = data;
+	(void)pointer; (void)time;
+	if (button != BTN_LEFT)
+		return;
+	if (state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		int pressed = a->pressed;
+		a->dragging = false;
+		a->pressed = -1;
+		if (a->on_list) {
+			list_take(a);
+		} else if (pressed >= 0) {
+			if (pressed == a->hover)
+				press_button(a, pressed);
+			draw(a);
+		}
+		return;
+	}
+	a->serial = serial;
+	if (a->on_list)
+		return;		/* taken when it is let go */
+	forget_candidates(a);
+	bool was_open = a->list.popup != NULL;
+	close_list(a);
+	if (over_text(a)) {
+		bool shift = a->xkb_state && xkb_state_mod_name_is_active(
+			a->xkb_state, XKB_MOD_NAME_SHIFT,
+			XKB_STATE_MODS_EFFECTIVE) > 0;
+		move_cursor(a, index_at(a, a->pointer_x), shift);
+		a->dragging = true;
+	} else if (a->pointer_y < a->line_height) {
+		if (!was_open)
+			open_list(a);
+	} else {
+		a->pressed = a->hover;
+	}
+	draw(a);
+}
+
+static void
+pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time,
+	uint32_t axis, wl_fixed_t value)
+{
+	struct app *a = data;
+	(void)pointer; (void)time;
+	if (!a->on_list || axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
+		return;
+	/* A row for every 10 (a wheel's step is 15 or so) */
+	a->list.scrolled += wl_fixed_to_double(value);
+	int rows = (int)(a->list.scrolled / 10);
+	int last = (int)a->history.count - a->list.rows;
+	int first = a->list.first + rows;
+	first = first < 0 ? 0 : first > last ? last : first;
+	a->list.scrolled -= rows * 10;
+	if (rows == 0 || first == a->list.first)
+		return;
+	a->list.first = first;
+	int row = ((int)a->pointer_y - 1) / a->line_height;
+	list_move(a, first + (row < a->list.rows ? row : a->list.rows - 1));
+}
+
+static void
+pointer_frame(void *data, struct wl_pointer *pointer)
+{
+	(void)data; (void)pointer;
+}
+
+static void
+pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t source)
+{
+	(void)data; (void)pointer; (void)source;
+}
+
+static void
+pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t time,
+	uint32_t axis)
+{
+	(void)data; (void)pointer; (void)time; (void)axis;
+}
+
+static void
+pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis,
+	int32_t steps)
+{
+	(void)data; (void)pointer; (void)axis; (void)steps;
+}
+
+static const struct wl_pointer_listener pointer_listener = {
+	.enter = pointer_enter,
+	.leave = pointer_leave,
+	.motion = pointer_motion,
+	.button = pointer_button,
+	.axis = pointer_axis,
+	.frame = pointer_frame,
+	.axis_source = pointer_axis_source,
+	.axis_stop = pointer_axis_stop,
+	.axis_discrete = pointer_axis_discrete,
+};
+
 /* --- wl_seat, registry, xdg-shell --- */
 
 static void
@@ -638,6 +1295,14 @@ seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
 	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !a->keyboard) {
 		a->keyboard = wl_seat_get_keyboard(seat);
 		wl_keyboard_add_listener(a->keyboard, &keyboard_listener, a);
+	}
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !a->pointer) {
+		a->pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(a->pointer, &pointer_listener, a);
+		if (a->shape_manager)
+			a->shape_device =
+				wp_cursor_shape_manager_v1_get_pointer(
+					a->shape_manager, a->pointer);
 	}
 }
 
@@ -681,6 +1346,14 @@ registry_global(void *data, struct wl_registry *registry, uint32_t name,
 			zxdg_decoration_manager_v1_interface.name) == 0) {
 		a->deco_manager = wl_registry_bind(registry, name,
 			&zxdg_decoration_manager_v1_interface, 1);
+	} else if (strcmp(interface,
+			wp_cursor_shape_manager_v1_interface.name) == 0) {
+		a->shape_manager = wl_registry_bind(registry, name,
+			&wp_cursor_shape_manager_v1_interface, 1);
+		if (a->pointer && !a->shape_device)
+			a->shape_device =
+				wp_cursor_shape_manager_v1_get_pointer(
+					a->shape_manager, a->pointer);
 	} else if (strcmp(interface, wl_seat_interface.name) == 0 &&
 		   !a->seat) {
 		a->seat = wl_registry_bind(registry, name, &wl_seat_interface,
@@ -749,6 +1422,7 @@ static const char usage[] =
 	"                       (default $TERMINAL, or the first one there is)\n"
 	"  -p, --persist        stay open after running a line\n"
 	"  -l, --preload        begin with COMMAND in the window, not run\n"
+	"  -b, --buttons        with OK, Cancel and Browse buttons\n"
 	"  -v, --version        show the version and exit\n"
 	"  -h, --help           show this and exit\n";
 
@@ -783,15 +1457,21 @@ main(int argc, char **argv)
 		{ "terminal", required_argument, NULL, 't' },
 		{ "persist", no_argument, NULL, 'p' },
 		{ "preload", no_argument, NULL, 'l' },
+		{ "buttons", no_argument, NULL, 'b' },
 		{ "version", no_argument, NULL, 'v' },
 		{ "help", no_argument, NULL, 'h' },
 		{ 0 },
 	};
 	const char *font_name = DEFAULT_FONT, *terminal = NULL;
-	bool persist = false, preload = false;
+	setlocale(LC_ALL, "");
+#ifdef HAVE_GETTEXT
+	bindtextdomain("fluxland", LOCALEDIR);
+	textdomain("fluxland");
+#endif
+	bool persist = false, preload = false, buttons = false;
 	int c;
 	/* +: the options after the command are its own */
-	while ((c = getopt_long(argc, argv, "+f:t:plvh", options, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "+f:t:plbvh", options, NULL)) != -1) {
 		switch (c) {
 		case 'f':
 			font_name = optarg;
@@ -804,6 +1484,9 @@ main(int argc, char **argv)
 			break;
 		case 'l':
 			preload = true;
+			break;
+		case 'b':
+			buttons = true;
 			break;
 		case 'v':
 			printf("fluxland-run %s\n", FLUXLAND_VERSION);
@@ -820,7 +1503,7 @@ main(int argc, char **argv)
 
 	struct app app = { .repeat_rate = 25, .repeat_delay = 600,
 		.held = XKB_KEYCODE_INVALID, .terminal = terminal,
-		.persist = persist };
+		.persist = persist, .hover = -1, .pressed = -1 };
 	app.history_path = wm_run_history_path();
 	wm_run_history_load(&app.history, app.history_path);
 	if (command && !preload) {
@@ -857,8 +1540,32 @@ main(int argc, char **argv)
 		PangoLayout *layout = make_layout(cr, &app, "Mg", 2);
 		PangoRectangle logical;
 		pango_layout_get_pixel_extents(layout, NULL, &logical);
-		app.height = logical.height + 4;
+		app.line_height = app.height = logical.height + 4;
+		app.width = WIDTH;
 		g_object_unref(layout);
+		if (buttons) {
+#ifdef WM_HAS_SYSTRAY
+			app.nbuttons = BUTTONS;
+#else
+			app.nbuttons = BUTTON_BROWSE;	/* no bus */
+#endif
+			/* All as wide as the widest */
+			int widest = 0;
+			for (int i = 0; i < app.nbuttons; i++) {
+				const char *label = button_label(&app, i);
+				layout = make_layout(cr, &app, label,
+					strlen(label));
+				pango_layout_get_pixel_extents(layout, NULL,
+					&logical);
+				if (logical.width > widest)
+					widest = logical.width;
+				g_object_unref(layout);
+			}
+			int width = app.nbuttons * (widest + 16 + GAP) + GAP;
+			if (width > app.width)
+				app.width = width;
+			app.height += app.line_height + 4 + 2 * GAP;
+		}
 		cairo_destroy(cr);
 		cairo_surface_destroy(s);
 	}
@@ -881,8 +1588,8 @@ main(int argc, char **argv)
 	xdg_toplevel_set_title(app.toplevel, "Run program");
 	xdg_toplevel_set_app_id(app.toplevel, "fluxland-run");
 	/* A window of one size */
-	xdg_toplevel_set_min_size(app.toplevel, WIDTH, app.height);
-	xdg_toplevel_set_max_size(app.toplevel, WIDTH, app.height);
+	xdg_toplevel_set_min_size(app.toplevel, app.width, app.height);
+	xdg_toplevel_set_max_size(app.toplevel, app.width, app.height);
 	if (app.deco_manager) {
 		app.deco = zxdg_decoration_manager_v1_get_toplevel_decoration(
 			app.deco_manager, app.toplevel);
@@ -892,15 +1599,25 @@ main(int argc, char **argv)
 	wl_surface_commit(app.surface);
 
 	while (!app.closing) {
-		wl_display_flush(app.display);
-		struct pollfd fds[2] = {
-			{ wl_display_get_fd(app.display), POLLIN, 0 },
+		int timeout = -1;
+		struct pollfd fds[3] = {
+			{ 0 },
 			{ app.timer_fd, POLLIN, 0 },
+			{ -1, 0, 0 },
 		};
+#ifdef WM_HAS_SYSTRAY
+		timeout = process_bus(&app);
+		if (app.bus) {
+			fds[2].fd = sd_bus_get_fd(app.bus);
+			fds[2].events = (short)sd_bus_get_events(app.bus);
+		}
+#endif
+		fds[0].fd = wl_display_get_fd(app.display);
+		fds[0].events = POLLIN;
 		while (wl_display_prepare_read(app.display) != 0)
 			wl_display_dispatch_pending(app.display);
 		wl_display_flush(app.display);
-		if (poll(fds, 2, -1) < 0 && errno != EINTR) {
+		if (poll(fds, 3, timeout) < 0 && errno != EINTR) {
 			wl_display_cancel_read(app.display);
 			break;
 		}

@@ -809,3 +809,35 @@ wm_run_command(const char *line, const char *terminal)
 	free(quoted);
 	return command;
 }
+
+static int
+hex_digit(char c)
+{
+	return c >= '0' && c <= '9' ? c - '0' :
+		c >= 'a' && c <= 'f' ? c - 'a' + 10 :
+		c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+char *
+wm_run_uri_path(const char *uri)
+{
+	if (strncmp(uri, "file://", 7) != 0)
+		return NULL;
+	uri = strchr(uri + 7, '/');	/* after the host, if any */
+	char *path = uri ? strdup(uri) : NULL;
+	if (!path)
+		return NULL;
+	char *out = path;
+	for (const char *p = path; *p; p++) {
+		int high = *p == '%' ? hex_digit(p[1]) : -1;
+		int low = high >= 0 ? hex_digit(p[2]) : -1;
+		if (low >= 0) {
+			*out++ = (char)(high * 16 + low);
+			p += 2;
+		} else {
+			*out++ = *p;
+		}
+	}
+	*out = '\0';
+	return path;
+}

@@ -253,6 +253,19 @@ test_quote(void)
 }
 
 static void
+test_uri_path(void)
+{
+	char *p = wm_run_uri_path("file:///a/b%20c%C3%A9%2");
+	assert(strcmp(p, "/a/b c\xc3\xa9%2") == 0);
+	free(p);
+	p = wm_run_uri_path("file://host/x");
+	assert(strcmp(p, "/x") == 0);
+	free(p);
+	assert(!wm_run_uri_path("http://a/b"));
+	assert(!wm_run_uri_path("file://"));
+}
+
+static void
 test_command(void)
 {
 	char bin[300], config[300], data[300], path[800], want[1000];
@@ -338,6 +351,7 @@ main(void)
 	test_suggest();
 	test_is_known();
 	test_quote();
+	test_uri_path();
 	test_command();
 	setenv("PATH", old_path, 1);
 	free(old_path);

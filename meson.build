@@ -406,6 +406,8 @@ fl_run_protocols = []
 foreach xml : [
   fl_proto_dir / 'stable/xdg-shell/xdg-shell.xml',
   fl_proto_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
+  fl_proto_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
+  fl_proto_dir / 'stable/tablet/tablet-v2.xml',	# cursor-shape names it
 ]
   base = fs.stem(xml)
   fl_run_protocols += custom_target(base + '-client-protocol.h',
@@ -422,7 +424,9 @@ executable(
   files('tools/fluxland-run.c', 'src/run_dialog.c'),
   fl_run_protocols,
   include_directories: include_directories('src'),
-  dependencies: [dependency('wayland-client'), xkbcommon, pangocairo],
+  # sd-bus: its Browse button asks the desktop portal for a file
+  dependencies: [dependency('wayland-client'), xkbcommon, pangocairo,
+    sdbus_dep],
   install: true,
 )
 

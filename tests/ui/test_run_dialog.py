@@ -5,13 +5,14 @@ what is typed is finished from it, as in gRun."""
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
 from lib.compositor import CompositorManager
-from lib.input_driver import InputDriver
+from lib.input_driver import InputDriver, _find_test_pointer
 from lib.ipc_client import FluxlandIPC
 
 SETTLE = 0.4
@@ -26,6 +27,7 @@ def comp(tmp_path_factory):
     work = tmp_path_factory.mktemp("work")
     mgr = CompositorManager()
     mgr.start(config_set="default", headless=True,
+              init_extra=["session.screen0.defaultDeco: NONE"],
               extra_env={"XDG_STATE_HOME": str(state)})
     mgr.state_dir = state
     mgr.work_dir = work
@@ -248,3 +250,149 @@ def test_a_command_is_run_without_the_window(comp, ipc):
     assert wait_for(out)
     history = comp.state_dir / "fluxland" / "run_history"
     assert history.read_text().splitlines()[-1] == f"sleep 1; touch {out}"
+
+
+needs_pointer = pytest.mark.skipif(
+    not _find_test_pointer(), reason="fluxland-test-pointer is not built")
+
+
+def pointer(comp, *args):
+    subprocess.run([_find_test_pointer(), *map(str, args)],
+                   env=comp.client_env, check=True)
+    time.sleep(0.2)
+
+
+def surface_box(ipc):
+    """Where the window's surface is: it has no frame (see comp)."""
+    win = dialog_windows(ipc)[0]
+    return win["x"], win["y"], win["width"], win["height"]
+
+
+def open_at(ipc, options=""):
+    ipc.command(f"RunDialog {options}")
+    time.sleep(SETTLE)
+    return surface_box(ipc)
+
+
+def click(comp, x, y):
+    pointer(comp, "move", x, y, "press", 1, "sleep", 50, "release", 1)
+
+
+@needs_pointer
+def test_the_list_of_lines_run_before(comp, ipc, keys):
+    for name in ("l1", "l2", "l3"):
+        run(ipc, keys, f"touch {comp.work_dir}/{name}", ("Return",))
+        assert wait_for(comp.work_dir / name)
+        (comp.work_dir / name).unlink()
+    x, y, w, h = open_at(ipc)
+    click(comp, x + w - 8, y + h // 2)
+    # The newest is on top: the second row
+    pointer(comp, "move", x + 20, y + h + 1 + h + h // 2, "sleep", 50,
+            "press", 1, "sleep", 50, "release", 1)
+    keys.key("Return")
+    assert wait_for(comp.work_dir / "l2")
+    # With the keys too; Escape closes only the list
+    open_at(ipc)
+    keys.key("Down", ["alt"])
+    keys.key("Escape")
+    keys.key("Down", ["alt"])
+    for _ in range(3):
+        keys.key("Down")
+    keys.key("Return")
+    keys.key("Return")
+    assert wait_for(comp.work_dir / "l1")
+
+
+@needs_pointer
+def test_dragging_selects(comp, ipc, keys):
+    out = comp.work_dir / "drag"
+    x, y, w, h = open_at(ipc)
+    keys.type_text("nothing-of-use")
+    pointer(comp, "move", x + 3, y + h // 2, "press", 1, "sleep", 50,
+            "to", x + w - 20, y + h // 2, "sleep", 50, "release", 1)
+    keys.type_text(f"touch {out}")
+    keys.key("Return")
+    assert wait_for(out)
+
+
+@needs_pointer
+def test_buttons(comp, ipc, keys):
+    out = comp.work_dir / "button"
+    x, y, w, h = open_at(ipc, "--buttons")
+    keys.type_text(f"touch {out}")
+    click(comp, x + 20, y + h - 12)
+    assert wait_for(out)
+    time.sleep(SETTLE)
+    assert dialog_windows(ipc) == []
+
+    out.unlink()
+    x, y, w, h = open_at(ipc, "--buttons")
+    # Let go elsewhere, it isn't pressed
+    pointer(comp, "move", x + 20, y + h - 12, "press", 1, "sleep", 50,
+            "to", x + 20, y + 5, "sleep", 50, "release", 1)
+    time.sleep(SETTLE)
+    assert len(dialog_windows(ipc)) == 1
+    assert not out.exists()
+    keys.key("Escape")
+    time.sleep(SETTLE)
+
+
+PORTAL = """
+import sys
+from gi.repository import Gio, GLib
+XML = '''<node><interface name="org.freedesktop.portal.FileChooser">
+<method name="OpenFile"><arg type="s" direction="in"/>
+<arg type="s" direction="in"/><arg type="a{sv}" direction="in"/>
+<arg type="o" direction="out"/></method></interface></node>'''
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+def call(conn, sender, path, iface, method, args, invocation):
+    token = args.unpack()[2]["handle_token"]
+    request = ("/org/freedesktop/portal/desktop/request/"
+               + sender[1:].replace(".", "_") + "/" + token)
+    invocation.return_value(GLib.Variant("(o)", (request,)))
+    conn.emit_signal(sender, request, "org.freedesktop.portal.Request",
+                     "Response", GLib.Variant("(ua{sv})", (0, {
+                         "choices": GLib.Variant("a(ss)", []),
+                         "uris": GLib.Variant("as", [sys.argv[1]])})))
+bus.register_object("/org/freedesktop/portal/desktop",
+                    Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], call)
+Gio.bus_own_name_on_connection(bus, "org.freedesktop.portal.Desktop", 0,
+                               lambda *a: print("ready", flush=True), None)
+GLib.MainLoop().run()
+"""
+
+
+@needs_pointer
+@pytest.mark.skipif(not shutil.which("dbus-daemon"),
+                    reason="dbus-daemon is not installed")
+def test_browse_asks_the_portal(comp, ipc, keys):
+    pytest.importorskip("gi")
+    out = comp.work_dir / "browsed"
+    program = comp.work_dir / "chosen one"
+    program.write_text(f"#!/bin/sh\ntouch {out}\n")
+    program.chmod(0o755)
+    daemon = subprocess.Popen(
+        ["dbus-daemon", "--session", "--nofork", "--print-address"],
+        stdout=subprocess.PIPE, text=True)
+    portal = None
+    try:
+        address = daemon.stdout.readline().strip()
+        env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)
+        portal = subprocess.Popen(
+            [sys.executable, "-c", PORTAL, program.as_uri()], env=env,
+            stdout=subprocess.PIPE, text=True)
+        assert portal.stdout.readline() == "ready\n"
+        binary = Path(comp._binary_path).parent / "fluxland-run"
+        ipc.command(f"Exec DBUS_SESSION_BUS_ADDRESS='{address}' "
+                    f"{binary} --buttons")
+        time.sleep(SETTLE)
+        x, y, w, h = surface_box(ipc)
+        click(comp, x + w - 20, y + h - 12)
+        time.sleep(SETTLE)
+        keys.key("Return")
+        assert wait_for(out)
+    finally:
+        for p in (portal, daemon):
+            if p:
+                p.kill()
+                p.wait()
