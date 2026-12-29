@@ -544,3 +544,268 @@ wm_run_is_known(const char *line)
 	free(word);
 	return known;
 }
+
+/* --- Running it --- */
+
+char *
+wm_run_quote(const char *s)
+{
+	/* As it is when nothing in it is the shell's */
+	if (*s && *s != '~' && s[strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+			"abcdefghijklmnopqrstuvwxyz0123456789"
+			"_-+./:,@%=~")] == '\0' && !is_assignment(s))
+		return strdup(s);
+	char *out = malloc(strlen(s) * 4 + 3);
+	if (!out)
+		return NULL;
+	char *p = out;
+	*p++ = '\'';
+	for (; *s; s++) {
+		if (*s == '\'') {
+			memcpy(p, "'\\''", 4);
+			p += 4;
+		} else {
+			*p++ = *s;
+		}
+	}
+	*p++ = '\'';
+	*p = '\0';
+	return out;
+}
+
+/* The user's consfile: 1 the program needs a terminal, 0 it doesn't, -1 it
+ * isn't in it */
+static int
+consfile_says(const char *program)
+{
+	const char *dir = getenv("FLUXLAND_CONFIG_DIR");
+	const char *xdg = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	char path[PATH_MAX];
+	if (dir && *dir)
+		snprintf(path, sizeof(path), "%s/consfile", dir);
+	else if (xdg && *xdg)
+		snprintf(path, sizeof(path), "%s/fluxland/consfile", xdg);
+	else if (home && *home)
+		snprintf(path, sizeof(path), "%s/.config/fluxland/consfile",
+			home);
+	else
+		return -1;
+	FILE *f = fopen(path, "re");
+	if (!f)
+		return -1;
+	int says = -1;
+	char *line = NULL;
+	size_t cap = 0;
+	while (says < 0 && getline(&line, &cap, f) >= 0) {
+		char *name = line + strspn(line, " \t");
+		name[strcspn(name, " \t\r\n")] = '\0';
+		bool no = *name == '!';
+		if (strcmp(name + no, program) == 0)
+			says = !no;
+	}
+	free(line);
+	fclose(f);
+	return says;
+}
+
+/* Is this the desktop entry of the program, and does it say Terminal=true? */
+static bool
+entry_needs_terminal(const char *path, const char *program)
+{
+	FILE *f = fopen(path, "re");
+	if (!f)
+		return false;
+	bool entry = false, terminal = false, ours = false;
+	char *line = NULL;
+	size_t cap = 0;
+	while (getline(&line, &cap, f) >= 0) {
+		line[strcspn(line, "\r\n")] = '\0';
+		if (line[0] == '[') {
+			entry = strcmp(line, "[Desktop Entry]") == 0;
+		} else if (entry && strcmp(line, "Terminal=true") == 0) {
+			terminal = true;
+		} else if (entry && strncmp(line, "Exec=", 5) == 0) {
+			char *exec = line + 5;
+			exec[strcspn(exec, " \t")] = '\0';
+			char *slash = strrchr(exec, '/');
+			ours = strcmp(slash ? slash + 1 : exec, program) == 0;
+		}
+	}
+	free(line);
+	fclose(f);
+	return terminal && ours;
+}
+
+static bool
+desktop_dir_says(const char *data_dir, int len, const char *program)
+{
+	char dir[PATH_MAX];
+	snprintf(dir, sizeof(dir), "%.*s/applications", len, data_dir);
+	DIR *d = opendir(dir);
+	if (!d)
+		return false;
+	bool found = false;
+	struct dirent *e;
+	while (!found && (e = readdir(d))) {
+		size_t n = strlen(e->d_name);
+		char *path;
+		if (n < 8 || strcmp(e->d_name + n - 8, ".desktop") != 0 ||
+		    asprintf(&path, "%s/%s", dir, e->d_name) < 0)
+			continue;
+		found = entry_needs_terminal(path, program);
+		free(path);
+	}
+	closedir(d);
+	return found;
+}
+
+static bool
+desktop_entries_say(const char *program)
+{
+	const char *data = getenv("XDG_DATA_HOME");
+	const char *home = getenv("HOME");
+	char path[PATH_MAX];
+	if (data && *data)
+		snprintf(path, sizeof(path), "%s", data);
+	else
+		snprintf(path, sizeof(path), "%s/.local/share",
+			home ? home : "");
+	if (desktop_dir_says(path, (int)strlen(path), program))
+		return true;
+	const char *dirs = getenv("XDG_DATA_DIRS");
+	if (!dirs || !*dirs)
+		dirs = "/usr/local/share:/usr/share";
+	size_t len;
+	for (; *dirs; dirs += len + (dirs[len] == ':')) {
+		len = strcspn(dirs, ":");
+		if (len > 0 && desktop_dir_says(dirs, (int)len, program))
+			return true;
+	}
+	return false;
+}
+
+bool
+wm_run_needs_terminal(const char *program, bool has_arguments)
+{
+	static const char *const interpreters[] = {
+		"bash", "csh", "dash", "fish", "ipython", "irb", "ksh", "lua",
+		"node", "psql", "python", "python2", "python3", "sh",
+		"sqlite3", "tclsh", "tcsh", "zsh", NULL,
+	};
+	static const char *const programs[] = {
+		"aerc", "alsamixer", "atop", "bc", "bmon", "bpytop", "btop",
+		"calcurse", "cfdisk", "cgdisk", "cmus", "dc", "doas",
+		"elinks", "ftp", "gdb", "glances", "hexedit", "htop",
+		"iftop", "info", "iotop", "irssi", "jed", "joe", "journalctl",
+		"kak", "lazygit", "less", "lf", "lftp", "links", "lynx",
+		"man", "mc", "mcedit", "mcview", "micro", "minicom", "mocp",
+		"more", "most", "mutt", "nano", "ncdu", "ncmpc", "ncmpcpp",
+		"neomutt", "nethogs", "newsboat", "nload", "nmtui", "nnn",
+		"nvi", "nvim", "nvtop", "passwd", "powertop", "pulsemixer",
+		"radeontop", "ranger", "rtorrent", "screen", "sftp", "ssh",
+		"su", "sudo", "sudoedit", "telnet", "tig", "tmux", "top",
+		"vi", "vifm", "view", "vim", "vimdiff", "visudo", "w3m",
+		"watch", "weechat", "yazi", NULL,
+	};
+	int says = consfile_says(program);
+	if (says >= 0)
+		return says;
+	if (in_list(interpreters, program))
+		return !has_arguments;
+	return in_list(programs, program) || desktop_entries_say(program);
+}
+
+/* Several commands, or one sent to a file or pipe or behind: these don't
+ * want a terminal of ours */
+static bool
+has_operator(const char *line)
+{
+	bool literal;
+	char *word;
+	while ((word = shell_word(&line, &literal)))
+		free(word);
+	return *line != '\0';
+}
+
+/* What to open when the line is a file or directory and no program */
+static char *
+file_to_open(const char *line)
+{
+	bool literal;
+	const char *rest;
+	char *word = program_word(line, &literal, &rest);
+	bool by_name = word && !strchr(word, '/');
+	if (!word || (by_name && (is_shell_word(word) || on_path(word)))) {
+		free(word);
+		return NULL;
+	}
+	/* As the shell reads it, or with blanks that aren't quoted */
+	const char *tries[2] = {
+		literal && !rest[strspn(rest, " \t")] ? word : NULL, line,
+	};
+	char *found = NULL;
+	for (int i = 0; i < 2 && !found; i++) {
+		struct stat st;
+		char *path = tries[i] ? expand_home(tries[i]) : NULL;
+		if (path && stat(path, &st) == 0 && !is_executable_file(path))
+			found = path;
+		else
+			free(path);
+	}
+	free(word);
+	return found;
+}
+
+static const char *
+default_terminal(void)
+{
+	static const char *const terminals[] = {
+		"foot", "alacritty", "kitty", "konsole", "urxvt", "xterm",
+		"x-terminal-emulator", NULL,
+	};
+	const char *env = getenv("TERMINAL");
+	if (env && *env)
+		return env;
+	for (const char *const *t = terminals; *t; t++)
+		if (on_path(*t))
+			return *t;
+	return NULL;
+}
+
+char *
+wm_run_command(const char *line, const char *terminal)
+{
+	char *command = NULL;
+	char *file = file_to_open(line);
+	if (file) {
+		char *quoted = wm_run_quote(file);
+		if (!quoted || asprintf(&command, "exec xdg-open %s%s",
+				file[0] == '-' ? "./" : "", quoted) < 0)
+			command = NULL;
+		free(quoted);
+		free(file);
+		return command;
+	}
+
+	bool literal;
+	const char *rest;
+	char *word = program_word(line, &literal, &rest);
+	bool needs = false;
+	if (word && literal && !has_operator(line)) {
+		char *slash = strrchr(word, '/');
+		needs = wm_run_needs_terminal(slash ? slash + 1 : word,
+			rest[strspn(rest, " \t")] != '\0');
+	}
+	free(word);
+	if (needs && !terminal)
+		terminal = default_terminal();
+	if (!needs || !terminal)
+		return strdup(line);
+	char *quoted = wm_run_quote(line);
+	if (!quoted || asprintf(&command, "exec %s -e sh -c %s", terminal,
+			quoted) < 0)
+		command = NULL;
+	free(quoted);
+	return command;
+}

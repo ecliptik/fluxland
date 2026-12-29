@@ -215,6 +215,116 @@ test_is_known(void)
 	assert(!wm_run_is_known(line));
 }
 
+static bool
+runs(const char *line, const char *want)
+{
+	char *command = wm_run_command(line, "term");
+	bool ok = strcmp(command, want) == 0;
+	if (!ok)
+		fprintf(stderr, "%s ran as: %s\n", line, command);
+	free(command);
+	return ok;
+}
+
+static void
+write_file(const char *path, const char *text)
+{
+	FILE *f = fopen(path, "w");
+	assert(f);
+	fputs(text, f);
+	fclose(f);
+}
+
+static void
+test_quote(void)
+{
+	char *q = wm_run_quote("/a/b-c.txt");
+	assert(strcmp(q, "/a/b-c.txt") == 0);
+	free(q);
+	q = wm_run_quote("it's $x");
+	assert(strcmp(q, "'it'\\''s $x'") == 0);
+	free(q);
+	q = wm_run_quote("");
+	assert(strcmp(q, "''") == 0);
+	free(q);
+	q = wm_run_quote("A=b");
+	assert(strcmp(q, "'A=b'") == 0);
+	free(q);
+}
+
+static void
+test_command(void)
+{
+	char bin[300], config[300], data[300], path[800], want[1000];
+	snprintf(bin, sizeof(bin), "%s/bin", root);
+	setenv("PATH", bin, 1);
+	snprintf(config, sizeof(config), "%s/config", root);
+	mkdir(config, 0700);
+	setenv("FLUXLAND_CONFIG_DIR", config, 1);
+	snprintf(data, sizeof(data), "%s/data", root);
+	mkdir(data, 0700);
+	setenv("XDG_DATA_HOME", data, 1);
+	setenv("XDG_DATA_DIRS", data, 1);
+	snprintf(path, sizeof(path), "%s/applications", data);
+	mkdir(path, 0700);
+
+	/* As it is */
+	assert(runs("fooprog -a 'b c'", "fooprog -a 'b c'"));
+
+	/* A terminal for those that need one, not for a part of something */
+	assert(runs("nano \"a b\"", "exec term -e sh -c 'nano \"a b\"'"));
+	assert(runs("A=1 /usr/bin/htop",
+		"exec term -e sh -c 'A=1 /usr/bin/htop'"));
+	assert(runs("top > x", "top > x"));
+	assert(runs("top; fooprog", "top; fooprog"));
+	assert(runs("top &", "top &"));
+	assert(runs("bash", "exec term -e sh -c bash"));
+	assert(runs("bash -c fooprog", "bash -c fooprog"));
+
+	/* Desktop entries */
+	snprintf(path, sizeof(path), "%s/applications/a.desktop", data);
+	write_file(path, "[Desktop Entry]\nExec=/opt/fooprog %U\n"
+		"Terminal=true\n[Desktop Action x]\nExec=foobar\n");
+	assert(wm_run_needs_terminal("fooprog", false));
+	assert(!wm_run_needs_terminal("foobar", false));
+
+	/* The user's own list has the last word */
+	snprintf(path, sizeof(path), "%s/consfile", config);
+	write_file(path, "# mine\nfoobar\n !nano\n!fooprog\n");
+	assert(wm_run_needs_terminal("foobar", true));
+	assert(!wm_run_needs_terminal("nano", true));
+	assert(!wm_run_needs_terminal("fooprog", false));
+	assert(wm_run_needs_terminal("htop", false));
+
+	/* Files and directories are opened; programs are not files */
+	snprintf(path, sizeof(path), "%s/files/alpha.txt", root);
+	snprintf(want, sizeof(want), "exec xdg-open %s", path);
+	assert(runs(path, want));
+	snprintf(path, sizeof(path), "%s/files", root);
+	snprintf(want, sizeof(want), "exec xdg-open %s", path);
+	assert(runs(path, want));
+	snprintf(path, sizeof(path), "%s/files", root);
+	touch(path, "with blank.txt", 0600);
+	snprintf(path, sizeof(path), "%s/files/with blank.txt", root);
+	snprintf(want, sizeof(want), "exec xdg-open '%s'", path);
+	assert(runs(path, want));
+	snprintf(path, sizeof(path), "'%s/files/with blank.txt'", root);
+	assert(runs(path, want));
+	snprintf(path, sizeof(path), "%s/bin/fooprog", root);
+	assert(runs(path, path));
+
+	/* The terminal there is */
+	touch(bin, "xterm", 0700);
+	unsetenv("TERMINAL");
+	char *c = wm_run_command("htop", NULL);
+	assert(strcmp(c, "exec xterm -e sh -c htop") == 0);
+	free(c);
+	setenv("TERMINAL", "my term", 1);
+	c = wm_run_command("htop", NULL);
+	assert(strcmp(c, "exec my term -e sh -c htop") == 0);
+	free(c);
+}
+
 int
 main(void)
 {
@@ -227,6 +337,8 @@ main(void)
 	test_history();
 	test_suggest();
 	test_is_known();
+	test_quote();
+	test_command();
 	setenv("PATH", old_path, 1);
 	free(old_path);
 	char cmd[400];

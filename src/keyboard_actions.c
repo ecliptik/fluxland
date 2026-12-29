@@ -1149,28 +1149,31 @@ wm_execute_action(struct wm_server *server,
 /*
  * RunDialog: fluxland-run, an ordinary window of its own (as fbrun is), from
  * next to this program when it is there (a build, an unpacked tree), else
- * from PATH
+ * from PATH.  The argument is its options, as in a shell command.
  */
 static void
-run_dialog_spawn(void)
+run_dialog_spawn(const char *options)
 {
 	char exe[PATH_MAX];
 	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-	char cmd[PATH_MAX + 32];
+	const char *program = "fluxland-run";
 	if (n > 0) {
 		exe[n] = '\0';
 		char *slash = strrchr(exe, '/');
 		if (slash) {
 			snprintf(slash + 1, sizeof(exe) - (size_t)(slash + 1 - exe),
 				"fluxland-run");
-			if (access(exe, X_OK) == 0 && !strchr(exe, '\'')) {
-				snprintf(cmd, sizeof(cmd), "exec '%s'", exe);
-				wm_spawn_command(cmd);
-				return;
-			}
+			if (access(exe, X_OK) == 0 && !strchr(exe, '\''))
+				program = exe;
 		}
 	}
-	wm_spawn_command("exec fluxland-run");
+	size_t size = strlen(program) + (options ? strlen(options) : 0) + 16;
+	char *cmd = malloc(size);
+	if (!cmd)
+		return;
+	snprintf(cmd, size, "exec '%s' %s", program, options ? options : "");
+	wm_spawn_command(cmd);
+	free(cmd);
 }
 
 bool
@@ -1236,7 +1239,7 @@ wm_execute_action_on(struct wm_server *server, enum wm_action action,
 		wm_dialog_open(server, _("Fluxbox Command"), NULL, NULL, NULL);
 		return true;
 	case WM_ACTION_RUN_DIALOG:
-		run_dialog_spawn();
+		run_dialog_spawn(argument);
 		return true;
 	case WM_ACTION_SET_TITLE:
 		/* The window keeps it, whatever it calls itself after */

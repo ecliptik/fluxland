@@ -830,7 +830,7 @@ test_command_if_else(void)
 	printf("  PASS: test_command_if_else\n");
 }
 
-/* Test: --ipc-no-exec blocks Exec, BindKey and SetStyle, even nested */
+/* Test: --ipc-no-exec blocks Exec, RunDialog, BindKey and SetStyle, even nested */
 static void
 test_command_no_exec_blocks(void)
 {
@@ -838,6 +838,7 @@ test_command_no_exec_blocks(void)
 		"Exec foot",
 		"BindKey Mod4 x :Exec foot",
 		"SetStyle /etc/passwd",
+		"RunDialog touch /tmp/x",
 		"MacroCmd {Raise} {Exec foot}",
 		"If {Matches (title=.*)} {Raise} {ExecCommand foot}",
 	};

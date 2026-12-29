@@ -440,6 +440,7 @@ cmd_command(struct wm_server *server, const char *action_str,
 	/* --ipc-no-exec: refuse anything that can run programs */
 	if (server->ipc_no_exec &&
 	    (wm_command_contains(cmd, WM_ACTION_EXEC) ||
+	     wm_command_contains(cmd, WM_ACTION_RUN_DIALOG) ||
 	     wm_command_contains(cmd, WM_ACTION_BIND_KEY) ||
 	     wm_command_contains(cmd, WM_ACTION_SET_STYLE))) {
 		wm_command_destroy(cmd);

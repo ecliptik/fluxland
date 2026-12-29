@@ -64,4 +64,24 @@ char *wm_run_suggest(const struct wm_run_history *history, const char *text);
  * shell can tell (a variable, a pattern, a builtin). */
 bool wm_run_is_known(const char *line);
 
+/*
+ * What to give the shell for a line, in a new string.  A file or directory
+ * by itself is opened (xdg-open), and a program that needs a terminal gets
+ * one: the command terminal, or with NULL $TERMINAL or the first there is.
+ * It is run as "terminal -e sh -c LINE".  Any other line is as it was.
+ */
+char *wm_run_command(const char *line, const char *terminal);
+
+/*
+ * Does a program (its name, without directories) need a terminal?  The
+ * lines of the consfile in the configuration directory say first (a name,
+ * or !name for one that doesn't), then a list of our own, then the desktop
+ * entries (Terminal=true).  Shells and interpreters only do when they are
+ * given nothing to run.
+ */
+bool wm_run_needs_terminal(const char *program, bool has_arguments);
+
+/* A string as one word for the shell, in a new string */
+char *wm_run_quote(const char *s);
+
 #endif /* WM_RUN_DIALOG_H */

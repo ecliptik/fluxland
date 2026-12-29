@@ -10,8 +10,9 @@
  * It begins with the last line run, selected, and what is typed is finished
  * from the lines run before, the programs and the files there are, with the
  * part added selected (as gRun does): typing on replaces it.  Return runs
- * the line through the shell, Escape closes the window, Tab completes
- * program and file names (and goes through them on the next presses), Up
+ * the line through the shell (a program that needs a terminal in one, and a
+ * file with the program for it), Escape closes the window, Tab
+ * completes program and file names (and goes through them on the next presses), Up
  * and Down go through the lines run before.  Holding a key repeats it, as
  * the compositor says (wl_keyboard.repeat_info): the repeating is the
  * client's.
@@ -20,6 +21,7 @@
 #define _GNU_SOURCE
 #include <cairo.h>
 #include <errno.h>
+#include <getopt.h>
 #include <poll.h>
 #include <pango/pangocairo.h>
 #include <signal.h>
@@ -29,6 +31,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -78,7 +81,9 @@ struct app {
 	char *draft;		/* the line as it was before going up */
 	char **cands;		/* what Tab is going through */
 	size_t ncands, cand_next, cand_start;
-	bool run;		/* Return: run text, then close */
+
+	const char *terminal;	/* NULL: the one there is */
+	bool persist;		/* running a line doesn't close the window */
 };
 
 /* --- Drawing --- */
@@ -358,30 +363,65 @@ browse_history(struct app *a, int direction)
 	set_line(a, line);
 }
 
-/* Return: remember the line, unless it names nothing there is, and run it as
- * a shell command, apart from us */
+/* Run a line apart from us (a child of init's), and remember it unless it
+ * names nothing there is.  The commands are not given what we have. */
+static void
+launch(struct app *a, const char *line)
+{
+	if (wm_run_is_known(line)) {
+		wm_run_history_add(&a->history, line);
+		wm_run_history_save(&a->history, a->history_path);
+	}
+	char *command = wm_run_command(line, a->terminal);
+	if (!command)
+		return;
+	pid_t pid = fork();
+	if (pid == 0) {
+		setsid();
+		if (fork() == 0) {
+			execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+	free(command);
+}
+
+/* The line without the blanks around it; NULL when that leaves nothing */
+static char *
+trimmed(const char *text)
+{
+	text += strspn(text, " \t");
+	size_t n = strlen(text);
+	while (n > 0 && (text[n - 1] == ' ' || text[n - 1] == '\t'))
+		n--;
+	return n > 0 ? strndup(text, n) : NULL;
+}
+
+/* Return: run the line, and close, or with --persist be ready for another */
 static void
 run_line(struct app *a)
 {
-	char *start = a->text;
-	while (*start == ' ' || *start == '\t')
-		start++;
-	size_t n = strlen(start);
-	while (n > 0 && (start[n - 1] == ' ' || start[n - 1] == '\t'))
-		start[--n] = '\0';
-	if (n > 0) {
-		if (wm_run_is_known(start)) {
-			wm_run_history_add(&a->history, start);
-			wm_run_history_save(&a->history, a->history_path);
+	char *line = trimmed(a->text);
+	if (line)
+		launch(a, line);
+	if (a->persist) {
+		if (line) {
+			set_line(a, line);
+			select_all(a);
 		}
-		pid_t pid = fork();
-		if (pid == 0) {
-			setsid();
-			execl("/bin/sh", "sh", "-c", start, (char *)NULL);
-			_exit(127);
-		}
+		a->history_pos = a->history.count;
+		if (a->history_pos > 0 && line && strcmp(line,
+				a->history.items[a->history_pos - 1]) == 0)
+			a->history_pos--;
+		free(a->draft);
+		a->draft = NULL;
+	} else {
+		a->closing = true;
 	}
-	a->closing = true;
+	free(line);
 }
 
 /* One key press (or repeat): true when the line changed */
@@ -699,29 +739,97 @@ static const struct xdg_toplevel_listener toplevel_listener = {
 
 /* --- Main --- */
 
-static void
-usage(void)
+static const char usage[] =
+	"usage: fluxland-run [OPTION...]\n"
+	"       fluxland-run [OPTION...] COMMAND [ARGUMENT...]\n"
+	"A window to type a program in; a COMMAND is run without it.\n\n"
+	"  -f, --font FONT      Pango font description (default \"" DEFAULT_FONT
+		"\")\n"
+	"  -t, --terminal CMD   run what needs a terminal as CMD -e PROGRAM\n"
+	"                       (default $TERMINAL, or the first one there is)\n"
+	"  -p, --persist        stay open after running a line\n"
+	"  -l, --preload        begin with COMMAND in the window, not run\n"
+	"  -v, --version        show the version and exit\n"
+	"  -h, --help           show this and exit\n";
+
+/* The arguments left, as one line: a single one is a line already, several
+ * are its words */
+static char *
+join_arguments(char **argv)
 {
-	fprintf(stderr, "usage: fluxland-run [-f FONT]\n"
-		"  a window to type a program in; FONT is a Pango font\n"
-		"  description (default \"%s\")\n", DEFAULT_FONT);
+	if (!argv[1])
+		return strdup(argv[0]);
+	char *line = NULL;
+	for (; *argv; argv++) {
+		char *word = wm_run_quote(*argv), *longer;
+		if (!word || asprintf(&longer, "%s%s%s", line ? line : "",
+				line ? " " : "", word) < 0) {
+			free(word);
+			free(line);
+			return NULL;
+		}
+		free(word);
+		free(line);
+		line = longer;
+	}
+	return line;
 }
 
 int
 main(int argc, char **argv)
 {
-	const char *font_name = DEFAULT_FONT;
-	for (int i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "-f") == 0 && i + 1 < argc) {
-			font_name = argv[++i];
-		} else {
-			usage();
-			return strcmp(argv[i], "-h") == 0 ? 0 : 2;
+	static const struct option options[] = {
+		{ "font", required_argument, NULL, 'f' },
+		{ "terminal", required_argument, NULL, 't' },
+		{ "persist", no_argument, NULL, 'p' },
+		{ "preload", no_argument, NULL, 'l' },
+		{ "version", no_argument, NULL, 'v' },
+		{ "help", no_argument, NULL, 'h' },
+		{ 0 },
+	};
+	const char *font_name = DEFAULT_FONT, *terminal = NULL;
+	bool persist = false, preload = false;
+	int c;
+	/* +: the options after the command are its own */
+	while ((c = getopt_long(argc, argv, "+f:t:plvh", options, NULL)) != -1) {
+		switch (c) {
+		case 'f':
+			font_name = optarg;
+			break;
+		case 't':
+			terminal = optarg;
+			break;
+		case 'p':
+			persist = true;
+			break;
+		case 'l':
+			preload = true;
+			break;
+		case 'v':
+			printf("fluxland-run %s\n", FLUXLAND_VERSION);
+			return 0;
+		case 'h':
+			printf("%s", usage);
+			return 0;
+		default:
+			fprintf(stderr, "%s", usage);
+			return 2;
 		}
 	}
+	char *command = argv[optind] ? join_arguments(argv + optind) : NULL;
 
 	struct app app = { .repeat_rate = 25, .repeat_delay = 600,
-		.held = XKB_KEYCODE_INVALID };
+		.held = XKB_KEYCODE_INVALID, .terminal = terminal,
+		.persist = persist };
+	app.history_path = wm_run_history_path();
+	wm_run_history_load(&app.history, app.history_path);
+	if (command && !preload) {
+		char *line = trimmed(command);
+		if (line)
+			launch(&app, line);
+		return 0;
+	}
+
 	app.display = wl_display_connect(NULL);
 	if (!app.display) {
 		fprintf(stderr, "fluxland-run: cannot connect to Wayland\n");
@@ -755,10 +863,11 @@ main(int argc, char **argv)
 		cairo_surface_destroy(s);
 	}
 
-	app.history_path = wm_run_history_path();
-	wm_run_history_load(&app.history, app.history_path);
 	app.history_pos = app.history.count;
-	if (app.history.count > 0) {
+	if (command) {
+		set_line(&app, command);
+		select_all(&app);
+	} else if (app.history.count > 0) {
 		set_line(&app, app.history.items[--app.history_pos]);
 		select_all(&app);
 	}

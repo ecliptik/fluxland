@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -28,6 +29,7 @@ def comp(tmp_path_factory):
               extra_env={"XDG_STATE_HOME": str(state)})
     mgr.state_dir = state
     mgr.work_dir = work
+    mgr.config_path = Path(mgr.config_dir)
     yield mgr
     mgr.stop()
 
@@ -199,3 +201,50 @@ def test_a_held_key_repeats(comp, ipc, keys):
     time.sleep(SETTLE)
     names = [p.name for p in comp.work_dir.glob("held-x*")]
     assert names and len(names[0]) - len("held-") >= 5, names
+
+
+def test_a_program_for_a_terminal_gets_one(comp, ipc, keys):
+    (comp.config_path / "consfile").write_text("tee\n")
+    term = comp.work_dir / "term"
+    term.write_text(f'#!/bin/sh\necho "args: $@" > {comp.work_dir}/term-args\n')
+    term.chmod(0o755)
+    ipc.command(f"RunDialog --terminal {term}")
+    time.sleep(SETTLE)
+    keys.type_text("tee /dev/null")
+    keys.key("Return")
+    assert wait_for(comp.work_dir / "term-args")
+    time.sleep(0.1)
+    assert (comp.work_dir / "term-args").read_text() == \
+        "args: -e sh -c tee /dev/null\n"
+
+
+def test_persist_stays_for_another(comp, ipc, keys):
+    ipc.command("RunDialog --persist")
+    time.sleep(SETTLE)
+    for name in ("p1", "p2"):
+        keys.type_text(f"touch {comp.work_dir}/{name}")
+        keys.key("Return")
+        assert wait_for(comp.work_dir / name)
+    assert len(dialog_windows(ipc)) == 1
+    keys.key("Escape")
+    time.sleep(SETTLE)
+    assert dialog_windows(ipc) == []
+
+
+def test_preload_is_there_to_run(comp, ipc, keys):
+    out = comp.work_dir / "preloaded"
+    ipc.command(f"RunDialog --preload touch '{out} x'")
+    time.sleep(SETTLE)
+    assert not os.path.exists(f"{out} x")
+    keys.key("Return")
+    assert wait_for(f"{out} x")
+
+
+def test_a_command_is_run_without_the_window(comp, ipc):
+    out = comp.work_dir / "direct"
+    ipc.command(f"RunDialog 'sleep 1; touch {out}'")
+    time.sleep(SETTLE)
+    assert dialog_windows(ipc) == []
+    assert wait_for(out)
+    history = comp.state_dir / "fluxland" / "run_history"
+    assert history.read_text().splitlines()[-1] == f"sleep 1; touch {out}"

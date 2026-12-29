@@ -30,7 +30,7 @@ static const char usage[] = N_(
 	"  -d, --debug          Enable debug logging\n"
 	"  -v, --version        Show version and exit\n"
 	"  -l, --list-commands  List available commands and exit\n"
-	"  --ipc-no-exec        Disable Exec/BindKey/SetStyle via IPC\n"
+	"  --ipc-no-exec        Disable Exec/RunDialog/BindKey/SetStyle via IPC\n"
 	"  --import-fluxbox[=DIR]  Make ~/.config/fluxland from a Fluxbox\n"
 	"                       configuration (~/.fluxbox) and exit\n"
 	"  --force              With --import-fluxbox: replace files\n"
