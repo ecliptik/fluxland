@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A window whose frame is taken off (`SetDecor NONE`, `[Deco] {NONE}`) is
   drawn where it is, not displaced by the titlebar's height, and so is one
   whose frame gets another size with a new style; X11 windows are told
+- `fluxland-run` hears a keyboard that is plugged in again while it is open
 
 ## [2.1.1] - 2026-12-28
 

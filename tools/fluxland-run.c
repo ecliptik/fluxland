@@ -1296,6 +1296,30 @@ seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps)
 		a->keyboard = wl_seat_get_keyboard(seat);
 		wl_keyboard_add_listener(a->keyboard, &keyboard_listener, a);
 	}
+	/* The last one is gone (unplugged): this is dead, and another is to
+	 * be asked for when there is one again */
+	if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && a->keyboard) {
+		stop_repeat(a);
+		if (wl_keyboard_get_version(a->keyboard) >=
+				WL_KEYBOARD_RELEASE_SINCE_VERSION)
+			wl_keyboard_release(a->keyboard);
+		else
+			wl_keyboard_destroy(a->keyboard);
+		a->keyboard = NULL;
+	}
+	if (!(caps & WL_SEAT_CAPABILITY_POINTER) && a->pointer) {
+		pointer_leave(a, a->pointer, 0, NULL);
+		a->pressed = -1;
+		if (a->shape_device)
+			wp_cursor_shape_device_v1_destroy(a->shape_device);
+		a->shape_device = NULL;
+		if (wl_pointer_get_version(a->pointer) >=
+				WL_POINTER_RELEASE_SINCE_VERSION)
+			wl_pointer_release(a->pointer);
+		else
+			wl_pointer_destroy(a->pointer);
+		a->pointer = NULL;
+	}
 	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !a->pointer) {
 		a->pointer = wl_seat_get_pointer(seat);
 		wl_pointer_add_listener(a->pointer, &pointer_listener, a);
