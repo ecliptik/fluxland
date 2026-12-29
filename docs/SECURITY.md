@@ -53,8 +53,8 @@ Fluxland implements several security hardening measures:
 - **Buffer limits** — IPC read buffers are capped at 64 KiB to
   prevent memory exhaustion.
 - **Client limits** — Maximum 128 concurrent IPC clients.
-- **`--ipc-no-exec` flag** — Disables the `Exec` action via IPC to
-  prevent command injection in restricted environments.
+- **`--ipc-no-exec` flag** — Disables the actions that run programs
+  (`Exec`, `RunDialog`, `BindKey`, `SetStyle`) via IPC to prevent command injection in restricted environments.
 
 ### Child Processes
 - **Environment variable denylist** — Sensitive variables are

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `fluxland-run`, the window of `RunDialog`, does what gRun does:
+  - it opens with the last line run, and finishes what is typed from the
+    lines run before, the programs and the files; the part added is selected
+  - programs that need a terminal get one (`--terminal` chooses it, and
+    `~/.config/fluxland/consfile` adds to the list of them), and files and
+    directories open with the program for them
+  - the mouse works in it, and an arrow or Alt+Down lists the lines run before
+  - `--buttons` (OK, Cancel, Browse), `--persist`, `--preload`, and running a
+    command without the window
+- `RunDialog` takes the options of `fluxland-run`, which has a manual page now
+
+### Changed
+- `--ipc-no-exec` refuses `RunDialog` too, as it can run a command now
+- `fluxland-run` no longer keeps lines whose program doesn't exist
+
 ## [2.1.1] - 2026-12-28
 
 ### Fixed

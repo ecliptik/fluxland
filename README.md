@@ -217,7 +217,7 @@ Programs fluxland starts itself, or that its features rely on:
 | xdg-desktop-portal + xdg-desktop-portal-wlr | `xdg-desktop-portal xdg-desktop-portal-wlr` | `xdg-desktop-portal xdg-desktop-portal-wlr` | screen sharing and recording (see `docs/SCREEN_RECORDING.md`) |
 | a `/bin/sh` | | | `Exec`, `fluxland-run` and menu commands run through the shell |
 
-`RunDialog` starts `fluxland-run`, installed with fluxland (it needs only libwayland-client and the libraries above); the lines run are kept in `$XDG_STATE_HOME/fluxland/run_history`.
+`RunDialog` starts `fluxland-run`, installed with fluxland (it needs only libwayland-client and the libraries above; its Browse button, `RunDialog --buttons`, a desktop portal); the lines run are kept in `$XDG_STATE_HOME/fluxland/run_history`.
 
 ### Test dependencies
 

@@ -1,0 +1,101 @@
+.TH FLUXLAND-RUN 1 "2026-12-29" "fluxland 2.1.1" "General Commands Manual"
+.SH NAME
+fluxland-run \- a window to type a program in
+.SH SYNOPSIS
+.B fluxland-run
+.RI [ option ...]
+.br
+.B fluxland-run
+.RI [ option ...]
+.I command
+.RI [ argument ...]
+.SH DESCRIPTION
+.B fluxland-run
+opens a window with a line to type a program in, in the place of
+\fBfbrun\fR(1) and with what \fBgrun\fR(1) has.  The \fBRunDialog\fR command
+of \fBfluxland-keys\fR(5) starts it and takes the same options:
+.PP
+.RS
+.nf
+Mod1 F2 :RunDialog --terminal "foot -F" --buttons
+.fi
+.RE
+.PP
+Given a \fIcommand\fR, it runs it as if it had been typed, with no window.
+A single argument is a whole line; of several, each is a word of it.
+.SH OPTIONS
+.TP
+.BR \-f ", " \-\-font " \fIfont\fR"
+The Pango font (default \fISans 12\fR).
+.TP
+.BR \-t ", " \-\-terminal " \fIcommand\fR"
+The terminal for the programs that need one, started as \fIcommand\fR
+\fB\-e sh \-c\fR \fIline\fR.  The default is \fB$TERMINAL\fR, else the first
+there is of foot, alacritty, kitty, konsole, urxvt and xterm.
+.TP
+.BR \-p ", " \-\-persist
+Stay open after a line is run, for another.
+.TP
+.BR \-l ", " \-\-preload
+Begin with the \fIcommand\fR in the window, and don't run it.
+.TP
+.BR \-b ", " \-\-buttons
+Show the OK, Cancel and Browse buttons.  Browse chooses a file with the
+desktop portal (\fBxdg-desktop-portal\fR and one of its file choosers); it is
+left out when fluxland is built without libsystemd or libelogind.
+.TP
+.BR \-v ", " \-\-version
+Show the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Show the options and exit.
+.SH THE LINE
+It begins with the last line run, selected: Return runs it again, and typing
+replaces it.  What is typed is finished with the newest line run before that
+begins like it, else with a program on the \fBPATH\fR or a file.  The part
+that was added is selected: Return takes it, typing on replaces it, and
+BackSpace or Delete drops it.
+.TP
+.B Return
+Run the line with \fBsh\fR(1), and close.
+.TP
+.B Escape
+Close.
+.TP
+.B Tab
+Finish the program name (the first word) or a file name; again, go through
+the names there are.
+.TP
+.B Up, Down
+Go through the lines run before.
+.TP
+.B Alt+Down
+Drop down the list of them, as a click on the arrow does.
+.TP
+.B Left, Right, Home, End
+Move the cursor; with Shift, select.  Dragging with the mouse selects too.
+.TP
+.B Ctrl+A, Ctrl+E, Ctrl+U, Ctrl+K
+Go to the start or the end; delete up to the cursor or from it.
+.SH WHAT IS RUN
+A file that is no program, or a directory, by itself on the line is opened
+with \fBxdg-open\fR(1), which knows the program for each kind of file.
+.PP
+A program that needs a terminal gets one, unless the line has a pipe, a
+redirection or several commands.  Which do is known, in this order, from the
+\fIconsfile\fR below, a list in \fBfluxland-run\fR (editors, pagers, monitors,
+\fBssh\fR, \fBsudo\fR and such; shells and interpreters only without
+arguments) and the desktop entries with \fITerminal=true\fR.
+.PP
+Lines whose program doesn't exist are not kept.
+.SH FILES
+.TP
+.I ~/.config/fluxland/consfile
+Programs that need a terminal, a name on each line.  A \fB!\fR before the
+name says that it needs none.  Those of gRun can be copied here.
+.TP
+.I $XDG_STATE_HOME/fluxland/run_history
+The lines run, the newest last (\fI~/.local/state/fluxland/run_history\fR).
+.SH SEE ALSO
+.BR fluxland (1),
+.BR fluxland-keys (5)

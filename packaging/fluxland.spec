@@ -82,12 +82,14 @@ DESTDIR=%{buildroot} meson install -C %{_vpath_builddir} --no-rebuild \
 %doc README.md
 %{_bindir}/fluxland
 %{_bindir}/fluxland-ctl
+%{_bindir}/fluxland-run
 %{_datadir}/wayland-sessions/fluxland.desktop
 %{_datadir}/xdg-desktop-portal/fluxland-portals.conf
 %{_datadir}/fluxland/examples/
 %{_datadir}/fluxland/styles/
 %{_mandir}/man1/fluxland.1*
 %{_mandir}/man1/fluxland-ctl.1*
+%{_mandir}/man1/fluxland-run.1*
 %{_mandir}/man5/fluxland-apps.5*
 %{_mandir}/man5/fluxland-init.5*
 %{_mandir}/man5/fluxland-keys.5*
