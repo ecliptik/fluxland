@@ -344,21 +344,10 @@ void
 wm_view_update_fullscreen_frame(struct wm_view *view)
 {
 	/* No frame around a fullscreen window: its surface at the corner */
-	struct wm_decoration *deco = view->decoration;
-	if (deco) {
-		int top = 0, bottom, left = 0, right;
-		if (!view->fullscreen)
-			wm_decoration_get_extents(deco, &top, &bottom, &left,
-				&right);
-		wlr_scene_node_set_enabled(&deco->tree->node,
+	if (view->decoration) {
+		wlr_scene_node_set_enabled(&view->decoration->tree->node,
 			!view->fullscreen);
-		struct wlr_scene_node *child;
-		wl_list_for_each(child, &view->scene_tree->children, link) {
-			if (child != &deco->tree->node) {
-				wlr_scene_node_set_position(child, left, top);
-				break;
-			}
-		}
+		wm_view_place_content(view);
 	}
 
 	/* To the overlay layer (above the toolbar), or back from it */

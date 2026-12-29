@@ -708,6 +708,9 @@ void wm_perf_probe_reset(struct wm_perf_probe *probe) {
 }
 #endif
 
+/* --- view.c stub --- */
+void wm_view_place_content(struct wm_view *view) { (void)view; }
+
 /* --- Include decoration.c --- */
 
 /* We need decoration.h declarations before including .c */

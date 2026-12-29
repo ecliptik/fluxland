@@ -1119,6 +1119,9 @@ layout_and_render(struct wm_decoration *deco, struct wm_style *style)
 	render_decoration_handle(deco, style, &g);
 	render_decoration_ext_tabs(deco, style, &g);
 	render_decoration_focus_border(deco, style, &g);
+
+	/* The frame may be of another size now (SetDecor, another style) */
+	wm_view_place_content(deco->view);
 }
 
 /* --- Public API --- */

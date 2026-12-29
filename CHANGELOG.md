@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--ipc-no-exec` refuses `RunDialog` too, as it can run a command now
 - `fluxland-run` no longer keeps lines whose program doesn't exist
 
+### Fixed
+- A window whose frame is taken off (`SetDecor NONE`, `[Deco] {NONE}`) is
+  drawn where it is, not displaced by the titlebar's height, and so is one
+  whose frame gets another size with a new style; X11 windows are told
+
 ## [2.1.1] - 2026-12-28
 
 ### Fixed

@@ -396,6 +396,10 @@ void wm_view_free_props(struct wm_view *view);
 /* Make the window's server-side decoration if it has none (map does) */
 void wm_view_ensure_decoration(struct wm_view *view);
 
+/* Put the client's surface where its frame, as it is now, has it: at the
+ * corner without one (hidden, or fullscreen) */
+void wm_view_place_content(struct wm_view *view);
+
 /* A window that draws its own decorations gets none of ours */
 void wm_view_set_client_decorated(struct wm_view *view, bool client_side);
 

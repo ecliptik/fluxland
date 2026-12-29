@@ -145,6 +145,22 @@ def test_x11_send_to_workspace(ipc, xterm):
 
 @pytest.mark.skipif(not shutil.which("xwininfo"),
                     reason="xwininfo (x11-utils) is required")
+def test_x11_knows_its_position_without_a_frame(ipc, xterm):
+    """SetDecor NONE moves the client area to the corner: X11 is told."""
+    title, win = xterm
+    display = x_display_of(win["pid"])
+    if not display:
+        pytest.skip("cannot read the client's DISPLAY")
+    ipc.command("MoveTo 210 120", window=win["id"])
+    time.sleep(SETTLE)
+    assert x_geometry(display, title)[1] > 120
+    ipc.command("SetDecor NONE", window=win["id"])
+    time.sleep(SETTLE)
+    assert x_geometry(display, title)[:2] == (210, 120)
+
+
+@pytest.mark.skipif(not shutil.which("xwininfo"),
+                    reason="xwininfo (x11-utils) is required")
 def test_x11_knows_its_position(ipc, xterm):
     """After a move/resize, X11 sees the client area where it is drawn."""
     title, win = xterm

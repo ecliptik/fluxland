@@ -1601,6 +1601,7 @@ struct wm_view *wm_view_parent(struct wm_view *view);
 extern const struct wm_view_impl wm_xdg_view_impl;
 
 #include "view_focus.c"
+void wm_view_place_content(struct wm_view *view); /* view.h */
 #include "view_geometry.c"
 /* dialog.h */
 /* fbcompat.h: defaultDeco */

@@ -447,13 +447,13 @@ wm_view_init_common(struct wm_view *view, struct wm_server *server)
 	return true;
 }
 
-/* Position the client surface tree inside the decoration frame */
-static void
-offset_surface_tree(struct wm_view *view)
+void
+wm_view_place_content(struct wm_view *view)
 {
+	if (!view || !view->decoration)
+		return;
 	int top, bottom, left, right;
-	wm_decoration_get_extents(view->decoration,
-		&top, &bottom, &left, &right);
+	wm_view_frame_extents(view, &top, &bottom, &left, &right);
 
 	/*
 	 * The surface tree is the child of view->scene_tree that isn't
@@ -461,10 +461,15 @@ offset_surface_tree(struct wm_view *view)
 	 */
 	struct wlr_scene_node *child;
 	wl_list_for_each(child, &view->scene_tree->children, link) {
-		if (child != &view->decoration->tree->node) {
-			wlr_scene_node_set_position(child, left, top);
+		if (child == &view->decoration->tree->node)
+			continue;
+		if (child->x == left && child->y == top)
 			break;
-		}
+		wlr_scene_node_set_position(child, left, top);
+		/* An X11 window is told where on the screen it is */
+		if (view->mapped && impl_of(view)->moved)
+			impl_of(view)->moved(view);
+		break;
 	}
 }
 
@@ -488,7 +493,7 @@ wm_view_ensure_decoration(struct wm_view *view)
 			(enum wm_decor_preset)view->deco_hint,
 			view->server->style);
 	if (view->decoration)
-		offset_surface_tree(view);
+		wm_view_place_content(view);
 }
 
 void
@@ -986,40 +991,9 @@ wm_view_toggle_decoration(struct wm_view *view)
 
 	view->show_decoration = !view->show_decoration;
 
-	if (view->show_decoration) {
-		/* Show decoration and adjust view position for border */
-		wlr_scene_node_set_enabled(
-			&view->decoration->tree->node, true);
-
-		int top, bottom, left, right;
-		wm_decoration_get_extents(view->decoration,
-			&top, &bottom, &left, &right);
-
-		/* Offset the client surface tree within the decoration frame */
-		struct wlr_scene_node *child;
-		wl_list_for_each(child,
-			&view->scene_tree->children, link) {
-			if (child != &view->decoration->tree->node) {
-				wlr_scene_node_set_position(child,
-					left, top);
-				break;
-			}
-		}
-	} else {
-		/* Hide decoration and reset client surface offset */
-		wlr_scene_node_set_enabled(
-			&view->decoration->tree->node, false);
-
-		/* Move client surface back to origin of scene tree */
-		struct wlr_scene_node *child;
-		wl_list_for_each(child,
-			&view->scene_tree->children, link) {
-			if (child != &view->decoration->tree->node) {
-				wlr_scene_node_set_position(child, 0, 0);
-				break;
-			}
-		}
-	}
+	wlr_scene_node_set_enabled(&view->decoration->tree->node,
+		view->show_decoration);
+	wm_view_place_content(view);
 }
 
 /*
