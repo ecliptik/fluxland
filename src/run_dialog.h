@@ -52,4 +52,16 @@ void wm_run_history_add(struct wm_run_history *history, const char *command);
 
 void wm_run_history_free(struct wm_run_history *history);
 
+/*
+ * What a line being typed could become, whole and in a new string: the
+ * newest line of the history that starts with it, else its last word
+ * finished as the first program or path there is.  NULL when there is
+ * nothing to add (also when it is one of them already).
+ */
+char *wm_run_suggest(const struct wm_run_history *history, const char *text);
+
+/* Can the line's program be run, or opened?  True as well when only the
+ * shell can tell (a variable, a pattern, a builtin). */
+bool wm_run_is_known(const char *line);
+
 #endif /* WM_RUN_DIALOG_H */

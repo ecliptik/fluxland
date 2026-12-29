@@ -1,5 +1,6 @@
 """RunDialog (fbrun's place): Return runs the line as a program, Tab
-completes program and file names, Up and Down go through the history."""
+completes program and file names, Up and Down go through the history, and
+what is typed is finished from it, as in gRun."""
 
 import os
 import shutil
@@ -94,12 +95,66 @@ def test_history_is_kept_and_recalled(comp, ipc, keys):
     history = comp.state_dir / "fluxland" / "run_history"
     assert history.read_text().splitlines()[-1] == f"touch {first}"
 
-    # Up brings the line back
+    # The next one opens with it
+    ipc.command("RunDialog")
+    time.sleep(SETTLE)
+    keys.key("Return")
+    assert wait_for(first)
+    first.unlink()
+
+    # Up brings back the one before
+    second = comp.work_dir / "hist-second"
+    ipc.command("RunDialog")
+    time.sleep(SETTLE)
+    keys.type_text(f"touch {second}")
+    keys.key("Return")
+    assert wait_for(second)
     ipc.command("RunDialog")
     time.sleep(SETTLE)
     keys.key("Up")
     keys.key("Return")
     assert wait_for(first)
+
+
+def run(ipc, keys, *steps):
+    """RunDialog, then text to type and (key,) to press."""
+    ipc.command("RunDialog")
+    time.sleep(SETTLE)
+    for step in steps:
+        if isinstance(step, tuple):
+            keys.key(*step)
+        else:
+            keys.type_text(step)
+
+
+def test_typing_finishes_from_the_history(comp, ipc, keys):
+    out = comp.work_dir / "suggested"
+    run(ipc, keys, f": x > {out}", ("Return",))
+    assert wait_for(out)
+    out.unlink()
+    run(ipc, keys, ": x", ("Return",))
+    assert wait_for(out)
+    out.unlink()
+    # BackSpace drops what was added, and typing on replaces it
+    run(ipc, keys, ": x", ("BackSpace",), f"; echo a > {out}2", ("Return",))
+    assert wait_for(f"{out}2")
+    run(ipc, keys, f": x > {out}3", ("Return",))
+    assert wait_for(f"{out}3")
+    assert not out.exists()
+
+
+def test_what_is_not_there_is_not_kept(comp, ipc, keys):
+    history = comp.state_dir / "fluxland" / "run_history"
+    run(ipc, keys, "no-such-program-at-all", ("Return",))
+    time.sleep(SETTLE)
+    assert "no-such-program" not in history.read_text()
+
+
+def test_shift_selects(comp, ipc, keys):
+    out = comp.work_dir / "sel"
+    run(ipc, keys, f"touch {out}-abc", ("Left", ["shift"]),
+        ("Left", ["shift"]), "X", ("Return",))
+    assert wait_for(f"{out}-aX")
 
 
 def dialog_windows(ipc):

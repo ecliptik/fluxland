@@ -345,3 +345,202 @@ wm_run_history_save(const struct wm_run_history *history, const char *path)
 	}
 	return true;
 }
+
+/* --- As it is typed --- */
+
+char *
+wm_run_suggest(const struct wm_run_history *history, const char *text)
+{
+	size_t len = strlen(text);
+	if (len == 0)
+		return NULL;
+	for (size_t i = history->count; i-- > 0;) {
+		const char *item = history->items[i];
+		if (strncmp(item, text, len) == 0)
+			return item[len] ? strdup(item) : NULL;
+	}
+
+	/* Of a path, only once its last name is begun: not whatever comes
+	 * first in a directory */
+	const char *blank = strrchr(text, ' ');
+	const char *word = blank ? blank + 1 : text;
+	const char *slash = strrchr(word, '/');
+	if (slash ? !slash[1] : (blank != NULL || *word == '~'))
+		return NULL;
+
+	char **cands;
+	size_t start;
+	size_t n = wm_run_candidates(text, len, &cands, &start);
+	char *line = NULL;
+	/* Sorted: the word itself, if it is one, comes first */
+	if (n > 0 && strcmp(cands[0], text + start) != 0 &&
+	    asprintf(&line, "%.*s%s", (int)start, text, cands[0]) < 0)
+		line = NULL;
+	wm_run_free_list(cands, n);
+	return line;
+}
+
+/* --- What a line runs --- */
+
+static bool
+is_blank(char c)
+{
+	return c == ' ' || c == '\t';
+}
+
+/*
+ * The shell word at *p, without its quotes, in a new string; *p is left
+ * after it.  *literal is false when the shell would make something else of
+ * it.  NULL when there is none (the end, or an operator).
+ */
+static char *
+shell_word(const char **p, bool *literal)
+{
+	const char *s = *p;
+	while (is_blank(*s))
+		s++;
+	*literal = true;
+	char *word = malloc(strlen(s) + 1);
+	if (!word)
+		return NULL;
+	size_t n = 0;
+	const char *begin = s;
+	char quote = 0;
+	for (; *s; s++) {
+		if (quote == '\'') {
+			if (*s == quote)
+				quote = 0;
+			else
+				word[n++] = *s;
+			continue;
+		}
+		if (*s == '\\' && s[1]) {
+			word[n++] = *++s;
+			continue;
+		}
+		if (*s == '$' || *s == '`')
+			*literal = false;
+		if (quote) {
+			if (*s == quote)
+				quote = 0;
+			else
+				word[n++] = *s;
+			continue;
+		}
+		if (*s == '\'' || *s == '"') {
+			quote = *s;
+			continue;
+		}
+		if (is_blank(*s) || strchr("|&;<>()", *s))
+			break;
+		if (strchr("*?[{", *s))
+			*literal = false;
+		word[n++] = *s;
+	}
+	word[n] = '\0';
+	*p = s;
+	if (s == begin) {
+		free(word);
+		return NULL;
+	}
+	return word;
+}
+
+/* VAR=value before the program */
+static bool
+is_assignment(const char *s)
+{
+	size_t n = strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		"abcdefghijklmnopqrstuvwxyz_0123456789");
+	return n > 0 && !(s[0] >= '0' && s[0] <= '9') && s[n] == '=';
+}
+
+/* The line's program as shell_word(); *rest is what follows it */
+static char *
+program_word(const char *line, bool *literal, const char **rest)
+{
+	const char *p = line;
+	for (;;) {
+		while (is_blank(*p))
+			p++;
+		bool assignment = is_assignment(p);
+		char *word = shell_word(&p, literal);
+		if (!word || !assignment) {
+			*rest = p;
+			return word;
+		}
+		free(word);
+	}
+}
+
+/* A path with ~/ as the shell reads it, in a new string */
+static char *
+expand_home(const char *path)
+{
+	const char *home = getenv("HOME");
+	char *out = NULL;
+	if (path[0] == '~' && (path[1] == '/' || !path[1]) && home) {
+		if (asprintf(&out, "%s%s", home, path + 1) < 0)
+			return NULL;
+		return out;
+	}
+	return strdup(path);
+}
+
+static bool
+exists(const char *path)
+{
+	char *full = expand_home(path);
+	bool found = full && access(full, F_OK) == 0;
+	free(full);
+	return found;
+}
+
+static bool
+on_path(const char *name)
+{
+	const char *path = getenv("PATH");
+	size_t len;
+	for (; path && *path; path += len + (path[len] == ':')) {
+		len = strcspn(path, ":");
+		char full[PATH_MAX];
+		snprintf(full, sizeof(full), "%.*s/%s", (int)len, path, name);
+		if (is_executable_file(full))
+			return true;
+	}
+	return false;
+}
+
+static bool
+in_list(const char *const *list, const char *name)
+{
+	for (; *list; list++)
+		if (strcmp(*list, name) == 0)
+			return true;
+	return false;
+}
+
+/* Words the shell itself knows */
+static bool
+is_shell_word(const char *name)
+{
+	static const char *const words[] = {
+		"!", ".", ":", "[", "case", "cd", "command", "eval", "exec",
+		"exit", "export", "for", "if", "set", "test", "trap", "ulimit",
+		"umask", "unset", "until", "wait", "while", "{", NULL,
+	};
+	return in_list(words, name);
+}
+
+bool
+wm_run_is_known(const char *line)
+{
+	bool literal;
+	const char *rest;
+	char *word = program_word(line, &literal, &rest);
+	bool known = !word || !literal || is_shell_word(word) ||
+		(!strchr(word, '/') && on_path(word)) ||
+		exists(word) || exists(line);
+	free(word);
+	return known;
+}

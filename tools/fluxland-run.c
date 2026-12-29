@@ -7,11 +7,14 @@
  *
  * An ordinary Wayland client: an xdg-shell window that the compositor
  * frames (xdg-decoration) like any other, with a line of text to edit.
- * Return runs the line through the shell, Escape closes the window, Tab
- * completes program and file names (and goes through them on the next
- * presses), Up and Down go through the lines run before.  Holding a key
- * repeats it, as the compositor says (wl_keyboard.repeat_info): the
- * repeating is the client's.
+ * It begins with the last line run, selected, and what is typed is finished
+ * from the lines run before, the programs and the files there are, with the
+ * part added selected (as gRun does): typing on replaces it.  Return runs
+ * the line through the shell, Escape closes the window, Tab completes
+ * program and file names (and goes through them on the next presses), Up
+ * and Down go through the lines run before.  Holding a key repeats it, as
+ * the compositor says (wl_keyboard.repeat_info): the repeating is the
+ * client's.
  */
 
 #define _GNU_SOURCE
@@ -68,6 +71,7 @@ struct app {
 	/* The line */
 	char text[TEXT_MAX];
 	size_t len, cursor;
+	size_t anchor;	/* the selection is from it to the cursor */
 	struct wm_run_history history;
 	char *history_path;
 	size_t history_pos;	/* in history; history.count: the new line */
@@ -86,6 +90,15 @@ make_layout(cairo_t *cr, struct app *app, const char *text, size_t len)
 	pango_layout_set_font_description(layout, app->font);
 	pango_layout_set_text(layout, text, (int)len);
 	return layout;
+}
+
+/* Where the character at a byte of the text begins */
+static int
+index_x(PangoLayout *layout, size_t index)
+{
+	PangoRectangle pos;
+	pango_layout_get_cursor_pos(layout, (int)index, &pos, NULL);
+	return PANGO_PIXELS(pos.x);
 }
 
 static void
@@ -122,12 +135,17 @@ draw(struct app *app)
 
 	/* The line, scrolled to keep the cursor in */
 	PangoRectangle logical;
-	PangoLayout *to_cursor = make_layout(cr, app, app->text, app->cursor);
-	pango_layout_get_pixel_extents(to_cursor, NULL, &logical);
-	int cursor_x = logical.width;
-	g_object_unref(to_cursor);
-	int scroll = cursor_x > w - 4 ? cursor_x - (w - 4) : 0;
 	PangoLayout *layout = make_layout(cr, app, app->text, app->len);
+	int cursor_x = index_x(layout, app->cursor);
+	int anchor_x = index_x(layout, app->anchor);
+	int scroll = cursor_x > w - 4 ? cursor_x - (w - 4) : 0;
+	if (anchor_x != cursor_x) {
+		cairo_set_source_rgb(cr, 0.68, 0.80, 0.96);
+		cairo_rectangle(cr, 2 - scroll +
+			(anchor_x < cursor_x ? anchor_x : cursor_x), 2,
+			abs(anchor_x - cursor_x), h - 4);
+		cairo_fill(cr);
+	}
 	pango_layout_get_pixel_extents(layout, NULL, &logical);
 	cairo_set_source_rgb(cr, 0, 0, 0);
 	cairo_move_to(cr, 2 - scroll, (h - logical.height) / 2.0);
@@ -173,7 +191,83 @@ delete_range(struct app *a, size_t from, size_t to)
 {
 	memmove(a->text + from, a->text + to, a->len - to + 1);
 	a->len -= to - from;
-	a->cursor = from;
+	a->cursor = a->anchor = from;
+}
+
+static bool
+delete_selection(struct app *a)
+{
+	if (a->anchor == a->cursor)
+		return false;
+	if (a->anchor < a->cursor)
+		delete_range(a, a->anchor, a->cursor);
+	else
+		delete_range(a, a->cursor, a->anchor);
+	return true;
+}
+
+/* A whole line in place of what there is, the cursor at its end */
+static void
+set_line(struct app *a, const char *line)
+{
+	snprintf(a->text, sizeof(a->text), "%s", line);
+	a->len = a->cursor = a->anchor = strlen(a->text);
+}
+
+/* All of it selected, for typing to replace; the cursor is at the start,
+ * where a long line is read from */
+static void
+select_all(struct app *a)
+{
+	a->cursor = 0;
+	a->anchor = a->len;
+}
+
+/* What the line could become, with what that adds selected */
+static void
+suggest(struct app *a)
+{
+	if (a->cursor != a->len)
+		return;
+	char *line = wm_run_suggest(&a->history, a->text);
+	if (line && strlen(line) < sizeof(a->text)) {
+		size_t cursor = a->cursor;
+		set_line(a, line);
+		a->cursor = cursor;
+	}
+	free(line);
+}
+
+static void
+insert(struct app *a, const char *s)
+{
+	size_t n = strlen(s);
+	delete_selection(a);
+	if (a->len + n >= sizeof(a->text))
+		return;
+	memmove(a->text + a->cursor + n, a->text + a->cursor,
+		a->len - a->cursor + 1);
+	memcpy(a->text + a->cursor, s, n);
+	a->len += n;
+	a->cursor += n;
+	a->anchor = a->cursor;
+	suggest(a);
+}
+
+/* Left and Right, Home and End: with Shift the selection goes along,
+ * without it there is none any more */
+static void
+move_cursor(struct app *a, size_t to, bool shift)
+{
+	a->cursor = to;
+	if (!shift)
+		a->anchor = to;
+}
+
+static size_t
+selection_edge(const struct app *a, bool end)
+{
+	return (a->anchor > a->cursor) == end ? a->anchor : a->cursor;
 }
 
 static void
@@ -194,13 +288,14 @@ replace_word(struct app *a, size_t from, const char *s)
 	memmove(a->text + from + n, a->text + a->cursor, tail + 1);
 	memcpy(a->text + from, s, n);
 	a->len = from + n + tail;
-	a->cursor = from + n;
+	a->cursor = a->anchor = from + n;
 }
 
 /*
  * Tab: finish the word before the cursor as far as all the names that
  * could finish it agree, and with nothing more to add, go through them one
- * by one on the next presses
+ * by one on the next presses.  What was only suggested is dropped first, or
+ * taken when there are no such names.
  */
 static void
 complete(struct app *a)
@@ -215,8 +310,10 @@ complete(struct app *a)
 	size_t n = wm_run_candidates(a->text, a->cursor, &cands, &start);
 	if (n == 0) {
 		wm_run_free_list(cands, 0);
+		a->cursor = a->anchor = selection_edge(a, true);
 		return;
 	}
+	delete_selection(a);
 	char *common = wm_run_common_prefix(cands, n);
 	if (common && strlen(common) > a->cursor - start) {
 		replace_word(a, start, common);
@@ -258,11 +355,11 @@ browse_history(struct app *a, int direction)
 	}
 	const char *line = a->history_pos < count ?
 		a->history.items[a->history_pos] : (a->draft ? a->draft : "");
-	snprintf(a->text, sizeof(a->text), "%s", line);
-	a->len = a->cursor = strlen(a->text);
+	set_line(a, line);
 }
 
-/* Return: remember the line and run it as a shell command, apart from us */
+/* Return: remember the line, unless it names nothing there is, and run it as
+ * a shell command, apart from us */
 static void
 run_line(struct app *a)
 {
@@ -273,8 +370,10 @@ run_line(struct app *a)
 	while (n > 0 && (start[n - 1] == ' ' || start[n - 1] == '\t'))
 		start[--n] = '\0';
 	if (n > 0) {
-		wm_run_history_add(&a->history, start);
-		wm_run_history_save(&a->history, a->history_path);
+		if (wm_run_is_known(start)) {
+			wm_run_history_add(&a->history, start);
+			wm_run_history_save(&a->history, a->history_path);
+		}
 		pid_t pid = fork();
 		if (pid == 0) {
 			setsid();
@@ -296,6 +395,8 @@ handle_key(struct app *a, xkb_keycode_t code)
 		XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
 	bool alt = xkb_state_mod_name_is_active(a->xkb_state,
 		XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
+	bool shift = xkb_state_mod_name_is_active(a->xkb_state,
+		XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
 	bool logo = xkb_state_mod_name_is_active(a->xkb_state,
 		XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0;
 
@@ -321,38 +422,42 @@ handle_key(struct app *a, xkb_keycode_t code)
 		browse_history(a, 1);
 		break;
 	case XKB_KEY_BackSpace:
-		if (a->cursor > 0)
+		if (!delete_selection(a) && a->cursor > 0)
 			delete_range(a, utf8_prev(a->text, a->cursor),
 				a->cursor);
 		break;
 	case XKB_KEY_Delete:
 	case XKB_KEY_KP_Delete:
-		if (a->cursor < a->len)
+		if (!delete_selection(a) && a->cursor < a->len)
 			delete_range(a, a->cursor,
 				utf8_next(a->text, a->len, a->cursor));
 		break;
 	case XKB_KEY_Left:
 	case XKB_KEY_KP_Left:
-		a->cursor = utf8_prev(a->text, a->cursor);
+		move_cursor(a, a->anchor != a->cursor && !shift ?
+			selection_edge(a, false) :
+			utf8_prev(a->text, a->cursor), shift);
 		break;
 	case XKB_KEY_Right:
 	case XKB_KEY_KP_Right:
-		a->cursor = utf8_next(a->text, a->len, a->cursor);
+		move_cursor(a, a->anchor != a->cursor && !shift ?
+			selection_edge(a, true) :
+			utf8_next(a->text, a->len, a->cursor), shift);
 		break;
 	case XKB_KEY_Home:
 	case XKB_KEY_KP_Home:
-		a->cursor = 0;
+		move_cursor(a, 0, shift);
 		break;
 	case XKB_KEY_End:
 	case XKB_KEY_KP_End:
-		a->cursor = a->len;
+		move_cursor(a, a->len, shift);
 		break;
 	default:
 		/* Ctrl+A, E, U and K as a shell has them */
 		if (ctrl && (sym == XKB_KEY_a || sym == XKB_KEY_A)) {
-			a->cursor = 0;
+			move_cursor(a, 0, false);
 		} else if (ctrl && (sym == XKB_KEY_e || sym == XKB_KEY_E)) {
-			a->cursor = a->len;
+			move_cursor(a, a->len, false);
 		} else if (ctrl && (sym == XKB_KEY_u || sym == XKB_KEY_U)) {
 			delete_range(a, 0, a->cursor);
 		} else if (ctrl && (sym == XKB_KEY_k || sym == XKB_KEY_K)) {
@@ -360,15 +465,7 @@ handle_key(struct app *a, xkb_keycode_t code)
 		} else if (!ctrl && !alt && !logo &&
 			   (unsigned char)utf8[0] >= 0x20 &&
 			   utf8[0] != 0x7f) {
-			size_t n = strlen(utf8);
-			if (a->len + n < sizeof(a->text)) {
-				memmove(a->text + a->cursor + n,
-					a->text + a->cursor,
-					a->len - a->cursor + 1);
-				memcpy(a->text + a->cursor, utf8, n);
-				a->len += n;
-				a->cursor += n;
-			}
+			insert(a, utf8);
 		}
 		break;
 	}
@@ -661,6 +758,10 @@ main(int argc, char **argv)
 	app.history_path = wm_run_history_path();
 	wm_run_history_load(&app.history, app.history_path);
 	app.history_pos = app.history.count;
+	if (app.history.count > 0) {
+		set_line(&app, app.history.items[--app.history_pos]);
+		select_all(&app);
+	}
 
 	app.surface = wl_compositor_create_surface(app.compositor);
 	app.xdg_surface = xdg_wm_base_get_xdg_surface(app.wm_base,

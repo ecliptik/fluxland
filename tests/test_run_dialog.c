@@ -147,6 +147,74 @@ test_history(void)
 	wm_run_history_free(&s);
 }
 
+static bool
+suggests(const struct wm_run_history *h, const char *text, const char *want)
+{
+	char *line = wm_run_suggest(h, text);
+	bool ok = want ? line && strcmp(line, want) == 0 : !line;
+	if (!ok)
+		fprintf(stderr, "\"%s\" gave \"%s\"\n", text,
+			line ? line : "(null)");
+	free(line);
+	return ok;
+}
+
+static void
+test_suggest(void)
+{
+	char bin[300], text[700], want[700];
+	snprintf(bin, sizeof(bin), "%s/bin", root);
+	setenv("PATH", bin, 1);		/* foobar, fooprog */
+
+	struct wm_run_history h = { 0 };
+	assert(suggests(&h, "", NULL));
+	assert(suggests(&h, "foo", "foobar"));
+	assert(suggests(&h, "foop", "fooprog"));
+	assert(suggests(&h, "foobar", NULL));	/* it is one */
+	assert(suggests(&h, "none", NULL));
+
+	/* The history comes first, the newest of it before */
+	wm_run_history_add(&h, "fooprog -a");
+	wm_run_history_add(&h, "fooprog -b");
+	assert(suggests(&h, "foo", "fooprog -b"));
+	assert(suggests(&h, "fooprog -a", NULL));
+
+	/* Paths, once their last name is begun; words that aren't, never */
+	snprintf(text, sizeof(text), "cat %s/files/alpha.", root);
+	snprintf(want, sizeof(want), "cat %s/files/alpha.txt", root);
+	assert(suggests(&h, text, want));
+	snprintf(text, sizeof(text), "cat %s/files/", root);
+	assert(suggests(&h, text, NULL));
+	assert(suggests(&h, "cat foo", NULL));
+	assert(suggests(&h, "cat ", NULL));
+	assert(suggests(&h, "~", NULL));
+	wm_run_history_free(&h);
+}
+
+static void
+test_is_known(void)
+{
+	char bin[300], line[700];
+	snprintf(bin, sizeof(bin), "%s/bin", root);
+	setenv("PATH", bin, 1);
+	assert(wm_run_is_known("fooprog"));
+	assert(wm_run_is_known("  fooprog -x | nothing"));
+	assert(wm_run_is_known("A=1 B='x y' fooprog"));
+	assert(wm_run_is_known("'foo'prog"));
+	assert(!wm_run_is_known("foopro"));
+	assert(!wm_run_is_known("A=1 foopro"));
+	assert(!wm_run_is_known("foodata"));	/* not executable */
+	/* Only the shell can tell */
+	assert(wm_run_is_known("$EDITOR x"));
+	assert(wm_run_is_known("(foopro)"));
+	assert(wm_run_is_known("exec foopro"));
+	/* Files */
+	snprintf(line, sizeof(line), "%s/files/alpha.txt", root);
+	assert(wm_run_is_known(line));
+	snprintf(line, sizeof(line), "%s/files/beta.txt", root);
+	assert(!wm_run_is_known(line));
+}
+
 int
 main(void)
 {
@@ -155,10 +223,12 @@ main(void)
 		return 1;
 	char *old_path = strdup(getenv("PATH"));
 	test_programs_from_path();
-	setenv("PATH", old_path, 1);
-	free(old_path);
 	test_files_after_first_word();
 	test_history();
+	test_suggest();
+	test_is_known();
+	setenv("PATH", old_path, 1);
+	free(old_path);
 	char cmd[400];
 	snprintf(cmd, sizeof(cmd), "rm -rf '%s'", root);
 	if (system(cmd) != 0)
