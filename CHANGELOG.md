@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-29
+
 ### Added
 - `fluxland-run`, the window of `RunDialog`, does what gRun does:
   - it opens with the last line run, and finishes what is typed from the
