@@ -32,8 +32,23 @@ def comp(tmp_path_factory):
     mgr.state_dir = state
     mgr.work_dir = work
     mgr.config_path = Path(mgr.config_dir)
+    mgr.keyboard = hold_keyboard(mgr)
     yield mgr
+    release_keyboard(mgr)
     mgr.stop()
+
+
+def hold_keyboard(mgr):
+    """A keyboard that stays: each wtype makes its own and types at once, and
+    with no other the first key would come before anyone could ask for it."""
+    held = subprocess.Popen(["wtype", "-s", "900000"], env=mgr.client_env)
+    time.sleep(SETTLE)
+    return held
+
+
+def release_keyboard(mgr):
+    mgr.keyboard.kill()
+    mgr.keyboard.wait()
 
 
 @pytest.fixture
@@ -276,6 +291,25 @@ def open_at(ipc, options=""):
 
 def click(comp, x, y):
     pointer(comp, "move", x, y, "press", 1, "sleep", 50, "release", 1)
+
+
+@needs_pointer
+def test_a_keyboard_that_comes_back(comp, ipc):
+    """The last keyboard is unplugged and plugged in with the dialog open."""
+    out = comp.work_dir / "came-back"
+    ipc.command("RunDialog")
+    time.sleep(SETTLE)
+    release_keyboard(comp)
+    try:
+        time.sleep(SETTLE)
+        # The seat tells that there is no keyboard when a device comes
+        pointer(comp, "move", 600, 600)
+        # it is there for a while before it types
+        subprocess.run(["wtype", "-s", "400", f"touch {out}", "-k", "Return"],
+                       env=comp.client_env, check=True)
+        assert wait_for(out)
+    finally:
+        comp.keyboard = hold_keyboard(comp)
 
 
 @needs_pointer
