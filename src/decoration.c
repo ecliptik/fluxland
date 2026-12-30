@@ -48,6 +48,8 @@ static bool perf_decoration_inited;
 #define DEFAULT_HANDLE_HEIGHT 6
 #define DEFAULT_BORDER_WIDTH 1
 #define DEFAULT_GRIP_WIDTH 20
+/* What window.roundCorners cuts from is this large (render.c corner_masks) */
+#define CORNER_SIZE 8
 #define DEFAULT_BUTTON_SIZE 12
 #define BUTTON_PADDING 4
 
@@ -818,17 +820,22 @@ wm_decoration_create(struct wm_view *view, struct wm_style *style)
 	deco->sep_bottom = wlr_scene_rect_create(deco->tree, 1, 1,
 		border_color);
 
-	/* Rounded border frame (initially disabled) */
-	deco->border_frame = wlr_scene_buffer_create(deco->tree, NULL);
+	/* Round corners of the border (initially disabled) */
+	deco->border_frame = wlr_scene_tree_create(deco->tree);
 	if (deco->border_frame) {
+		for (int i = 0; i < 4; i++)
+			deco->border_corners[i] = wlr_scene_buffer_create(
+				deco->border_frame, NULL);
 		wlr_scene_node_set_enabled(&deco->border_frame->node, false);
 	}
 
 	/* Focus border overlay (initially disabled) */
-	deco->focus_border_buf = wlr_scene_buffer_create(deco->tree, NULL);
-	if (deco->focus_border_buf) {
-		wlr_scene_node_set_enabled(
-			&deco->focus_border_buf->node, false);
+	deco->focus_border = wlr_scene_tree_create(deco->tree);
+	if (deco->focus_border) {
+		for (int i = 0; i < 4; i++)
+			deco->focus_border_sides[i] = wlr_scene_rect_create(
+				deco->focus_border, 1, 1, border_color);
+		wlr_scene_node_set_enabled(&deco->focus_border->node, false);
 	}
 
 	/* Create titlebar tree */
@@ -892,20 +899,23 @@ wm_decoration_destroy(struct wm_decoration *decoration)
 
 /* --- Border frame (round corners) --- */
 
-/* The border as one surface, to be cut at the corners */
+/* The part at (x, y), w by h, of the border of an outer_w by outer_h frame:
+ * to be cut at the corners */
 static cairo_surface_t *
-render_border_frame(int outer_w, int outer_h, int border_width,
-	const struct wm_color *color)
+render_border_piece(int outer_w, int outer_h, int border_width,
+	const struct wm_color *color, int x, int y, int w, int h)
 {
-	if (outer_w <= 0 || outer_h <= 0 || border_width <= 0)
+	if (outer_w <= 0 || outer_h <= 0 || border_width <= 0 || w <= 0 ||
+	    h <= 0)
 		return NULL;
 	cairo_surface_t *surface = cairo_image_surface_create(
-		CAIRO_FORMAT_ARGB32, outer_w, outer_h);
+		CAIRO_FORMAT_ARGB32, w, h);
 	if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
 		cairo_surface_destroy(surface);
 		return NULL;
 	}
 	cairo_t *cr = cairo_create(surface);
+	cairo_translate(cr, -x, -y);
 	cairo_set_source_rgba(cr, color->r / 255.0, color->g / 255.0,
 		color->b / 255.0, color->a / 255.0);
 	int bw = border_width;
@@ -962,23 +972,40 @@ render_borders(struct wm_decoration *deco, struct wm_style *style,
 	wm_color_to_float4(color, c);
 	int bw = g->bw;
 
-	/* Round corners: the border drawn whole and cut as the rest */
+	/* Round corners: an image for each corner, cut as the rest, and the
+	 * rects between them.  (An image of the whole border would be as
+	 * large as the window, for a few pixels.) */
 	cut_at(deco, style, g, g->fx, g->fy);
 	bool rounded = deco->cut_corners != 0 && deco->border_frame && bw > 0;
+	int cs = 0;	/* the side of a corner's image */
 	if (rounded) {
-		set_buffer(deco->border_frame, deco_buffer(deco,
-			render_border_frame(g->fw, g->fh, bw, color)),
-			g->fx, g->fy);
-	} else if (deco->border_frame) {
-		wlr_scene_node_set_enabled(&deco->border_frame->node, false);
+		cs = bw > CORNER_SIZE ? bw : CORNER_SIZE;
+		/* Too small to have four: all of it in the first */
+		bool whole = g->fw < 2 * cs || g->fh < 2 * cs;
+		for (int i = 0; i < 4; i++) {
+			int x = !whole && (i & 1) ? g->fw - cs : 0;
+			int y = !whole && (i & 2) ? g->fh - cs : 0;
+			cairo_surface_t *s = whole && i > 0 ? NULL :
+				render_border_piece(g->fw, g->fh, bw, color,
+					x, y, whole ? g->fw : cs,
+					whole ? g->fh : cs);
+			cut_at(deco, style, g, g->fx + x, g->fy + y);
+			set_buffer(deco->border_corners[i],
+				deco_buffer(deco, s), g->fx + x, g->fy + y);
+		}
+		if (whole)
+			bw = 0;
 	}
-	bool edges = bw > 0 && !rounded;
-	set_rect(deco->border_top, c, g->fx, g->fy, edges ? g->fw : 0, bw);
-	set_rect(deco->border_bottom, c, g->fx, g->fy + g->fh - bw,
-		edges ? g->fw : 0, bw);
-	set_rect(deco->border_left, c, g->fx, g->fy, edges ? bw : 0, g->fh);
-	set_rect(deco->border_right, c, g->fx + g->fw - bw, g->fy,
-		edges ? bw : 0, g->fh);
+	if (deco->border_frame)
+		wlr_scene_node_set_enabled(&deco->border_frame->node, rounded);
+	set_rect(deco->border_top, c, g->fx + cs, g->fy, g->fw - 2 * cs, bw);
+	set_rect(deco->border_bottom, c, g->fx + cs, g->fy + g->fh - bw,
+		g->fw - 2 * cs, bw);
+	set_rect(deco->border_left, c, g->fx, g->fy + cs, bw,
+		g->fh - 2 * cs);
+	set_rect(deco->border_right, c, g->fx + g->fw - bw, g->fy + cs, bw,
+		g->fh - 2 * cs);
+	bw = g->bw;
 
 	/* The titlebar's and handle's border lines */
 	set_rect(deco->sep_top, c, g->content_x, g->content_y - bw,
@@ -1076,33 +1103,25 @@ static void
 render_decoration_focus_border(struct wm_decoration *deco,
 	struct wm_style *style, const struct frame_geom *g)
 {
-	if (!deco->focus_border_buf)
+	if (!deco->focus_border)
 		return;
 	int fbw = style->window_focus_border_width;
 	if (!deco->focused || fbw <= 0 || !g->titlebar) {
-		wlr_scene_node_set_enabled(&deco->focus_border_buf->node,
-			false);
+		wlr_scene_node_set_enabled(&deco->focus_border->node, false);
 		return;
 	}
-	int w = g->fw + 2 * fbw, h = g->fh + 2 * fbw;
-	cairo_surface_t *surface =
-		cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-	if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-		cairo_surface_destroy(surface);
-		return;
-	}
-	cairo_t *cr = cairo_create(surface);
-	const struct wm_color *c = &style->window_focus_border_color;
-	cairo_set_source_rgba(cr, c->r / 255.0, c->g / 255.0, c->b / 255.0,
-		c->a / 255.0);
-	cairo_rectangle(cr, 0, 0, w, h);
-	cairo_rectangle(cr, fbw, fbw, g->fw, g->fh);
-	cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
-	cairo_fill(cr);
-	cairo_destroy(cr);
-	set_buffer(deco->focus_border_buf, wlr_buffer_from_cairo(surface),
-		g->fx - fbw, g->fy - fbw);
-	wlr_scene_node_raise_to_top(&deco->focus_border_buf->node);
+	float c[4];
+	wm_color_to_float4(&style->window_focus_border_color, c);
+	int w = g->fw + 2 * fbw;
+	struct wlr_scene_rect **side = deco->focus_border_sides;
+	set_rect(side[0], c, 0, 0, w, fbw);
+	set_rect(side[1], c, 0, fbw + g->fh, w, fbw);
+	set_rect(side[2], c, 0, fbw, fbw, g->fh);
+	set_rect(side[3], c, fbw + g->fw, fbw, fbw, g->fh);
+	wlr_scene_node_set_position(&deco->focus_border->node, g->fx - fbw,
+		g->fy - fbw);
+	wlr_scene_node_set_enabled(&deco->focus_border->node, true);
+	wlr_scene_node_raise_to_top(&deco->focus_border->node);
 }
 
 static void

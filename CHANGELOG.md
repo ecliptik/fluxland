@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Round corners and the focus border no longer take an image as large as the
+  window, drawn again with each change of focus or title: only the corners are
+  images. That was 8 MB for each window maximized at 1920x1080
+
 ## [2.2.0] - 2026-12-29
 
 ### Added

@@ -90,11 +90,15 @@ struct wm_decoration {
 	struct wlr_scene_rect *sep_top;
 	struct wlr_scene_rect *sep_bottom;
 
-	/* Rounded border frame buffer (used when round corners active) */
-	struct wlr_scene_buffer *border_frame;
+	/* The corners of the border when some are round, between shorter
+	 * border rects: images only as large as a corner */
+	struct wlr_scene_tree *border_frame;
+	struct wlr_scene_buffer *border_corners[4];
 
-	/* Focus border overlay (accessibility highlight for focused windows) */
-	struct wlr_scene_buffer *focus_border_buf;
+	/* Focus border overlay (accessibility highlight for focused windows):
+	 * its top, bottom, left and right */
+	struct wlr_scene_tree *focus_border;
+	struct wlr_scene_rect *focus_border_sides[4];
 
 	/* Titlebar buttons */
 	struct wm_decor_button *buttons_left;

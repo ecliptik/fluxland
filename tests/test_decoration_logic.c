@@ -2933,11 +2933,17 @@ test_update_round_corners_border_frame(void)
 	assert(deco->border_frame != NULL);
 	assert(deco->border_frame->node.enabled == 1);
 
-	/* Individual border rects should be disabled */
-	assert(deco->border_top->node.enabled == 0);
-	assert(deco->border_bottom->node.enabled == 0);
-	assert(deco->border_left->node.enabled == 0);
-	assert(deco->border_right->node.enabled == 0);
+	/* The corners are images no larger than they need to be, and the
+	 * border rects go between them */
+	assert(deco->border_corners[0]->node.x == 0);
+	assert(deco->border_corners[0]->node.y == 0);
+	assert(deco->border_top->node.enabled == 1);
+	assert(deco->border_top->node.x == CORNER_SIZE);
+	assert(deco->border_left->node.y == CORNER_SIZE);
+	assert(deco->border_corners[3]->node.x == deco->border_top->node.x +
+		deco->border_top->width);
+	assert(deco->border_corners[3]->node.y == deco->border_left->node.y +
+		deco->border_left->height);
 
 	wm_decoration_destroy(deco);
 	test_style.window_round_corners = 0;
@@ -3080,12 +3086,18 @@ test_update_focus_border_enabled(void)
 	assert(deco->focused == true);
 
 	/* Focus border should be enabled (focused + width > 0 + has_titlebar) */
-	assert(deco->focus_border_buf != NULL);
-	assert(deco->focus_border_buf->node.enabled == 1);
+	assert(deco->focus_border != NULL);
+	assert(deco->focus_border->node.enabled == 1);
 
 	/* Position should be at (-fbw, -fbw) = (-3, -3) */
-	assert(deco->focus_border_buf->node.x == -3);
-	assert(deco->focus_border_buf->node.y == -3);
+	assert(deco->focus_border->node.x == -3);
+	assert(deco->focus_border->node.y == -3);
+	/* Four sides, not an image as large as the window */
+	struct wlr_scene_rect **side = deco->focus_border_sides;
+	assert(side[0]->height == 3 && side[1]->height == 3);
+	assert(side[2]->width == 3 && side[3]->width == 3);
+	assert(side[0]->width == side[3]->node.x + 3);
+	assert(side[1]->node.y == side[2]->node.y + side[2]->height);
 
 	wm_decoration_destroy(deco);
 	test_style.window_focus_border_width = 0;
@@ -3106,14 +3118,14 @@ test_update_focus_border_disabled_unfocused(void)
 		&test_style);
 	assert(deco != NULL);
 	assert(deco->focused == true);
-	assert(deco->focus_border_buf->node.enabled == 1);
+	assert(deco->focus_border->node.enabled == 1);
 
 	/* Unfocus the decoration */
 	wm_decoration_set_focused(deco, false, &test_style);
 	assert(deco->focused == false);
 
 	/* Focus border should now be disabled */
-	assert(deco->focus_border_buf->node.enabled == 0);
+	assert(deco->focus_border->node.enabled == 0);
 
 	wm_decoration_destroy(deco);
 	test_style.window_focus_border_width = 0;
@@ -3135,7 +3147,7 @@ test_update_focus_border_disabled_zero_width(void)
 	assert(deco->focused == true);
 
 	/* Focus border should be disabled (width == 0) */
-	assert(deco->focus_border_buf->node.enabled == 0);
+	assert(deco->focus_border->node.enabled == 0);
 
 	wm_decoration_destroy(deco);
 	printf("  PASS: update_focus_border_disabled_zero_width\n");
@@ -3313,26 +3325,26 @@ test_render_label_right_justify(void)
 	printf("  PASS: render_label_right_justify\n");
 }
 
-/* --- render_border_frame direct tests --- */
+/* --- render_border_piece direct tests --- */
 
 static void
-test_render_rounded_border_frame_basic(void)
+test_render_border_piece_basic(void)
 {
 	struct wm_color color = {128, 128, 128, 255};
-	cairo_surface_t *surf = render_border_frame(100, 100, 2, &color);
+	cairo_surface_t *surf = render_border_piece(100, 100, 2, &color, 92, 0, 8, 8);
 	assert(surf != NULL);
-	printf("  PASS: render_border_frame_basic\n");
+	printf("  PASS: render_border_piece_basic\n");
 }
 
 static void
-test_render_rounded_border_frame_invalid(void)
+test_render_border_piece_invalid(void)
 {
 	struct wm_color color = {128, 128, 128, 255};
-	assert(render_border_frame(0, 100, 2, &color) == NULL);
-	assert(render_border_frame(100, 0, 2, &color) == NULL);
-	assert(render_border_frame(100, 100, 0, &color) == NULL);
-	assert(render_border_frame(-1, 100, 2, &color) == NULL);
-	printf("  PASS: render_border_frame_invalid\n");
+	assert(render_border_piece(0, 100, 2, &color, 0, 0, 8, 8) == NULL);
+	assert(render_border_piece(100, 0, 2, &color, 0, 0, 8, 8) == NULL);
+	assert(render_border_piece(100, 100, 0, &color, 0, 0, 8, 8) == NULL);
+	assert(render_border_piece(-1, 100, 2, &color, 0, 0, 8, 8) == NULL);
+	printf("  PASS: render_border_piece_invalid\n");
 }
 
 /* --- set_shaded with scene tree children --- */
@@ -4100,9 +4112,9 @@ main(void)
 	test_render_label_center_justify();
 	test_render_label_right_justify();
 
-	/* render_rounded_border_frame direct */
-	test_render_rounded_border_frame_basic();
-	test_render_rounded_border_frame_invalid();
+	/* render_border_piece direct */
+	test_render_border_piece_basic();
+	test_render_border_piece_invalid();
 
 	/* shade with scene children */
 	test_set_shaded_with_scene_children();
