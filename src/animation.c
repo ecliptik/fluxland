@@ -103,7 +103,7 @@ wm_animation_start(struct wm_view *view, enum wm_animation_type type,
 	anim->timer = wl_event_loop_add_timer(view->server->wl_event_loop,
 		animation_timer_callback, anim);
 	if (!anim->timer) {
-		wlr_log(WLR_ERROR, "failed to create animation timer");
+		wlr_log(WLR_ERROR, "%s", "failed to create animation timer");
 		free(anim);
 		wm_view_set_opacity(view, target_alpha);
 		if (done_fn)

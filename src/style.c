@@ -647,41 +647,6 @@ resolve_pixmap_file(const char *style_dir, const char *filename)
 }
 
 static void
-load_texture(struct rc_database *db, const char *base_key,
-	struct wm_texture *tex, const char *style_dir)
-{
-	char key[256];
-	snprintf(key, sizeof(key), "%s.color", base_key);
-	const char *color_str = style_get(db, key);
-	snprintf(key, sizeof(key), "%s.colorTo", base_key);
-	const char *color_to_str = style_get(db, key);
-
-	/* A texture the style names starts from Fluxbox's defaults (as
-	 * does one it gives only colours: Flat Solid); one it doesn't
-	 * name keeps fluxland's */
-	const char *tex_str = style_get(db, base_key);
-	if (tex_str || color_str || color_to_str) {
-		char *old_pixmap = tex->pixmap_path;
-		*tex = style_parse_texture(tex_str ? tex_str : "");
-		tex->pixmap_path = old_pixmap;
-	}
-	if (color_str)
-		tex->color = argb_from_color(style_parse_color(color_str));
-	if (color_to_str)
-		tex->color_to = argb_from_color(style_parse_color(color_to_str));
-
-	/* Load pixmap path */
-	snprintf(key, sizeof(key), "%s.pixmap", base_key);
-	const char *pixmap_str = style_get(db, key);
-	if (pixmap_str && *pixmap_str != '\0') {
-		safe_free(&tex->pixmap_path);
-		/* Drawn instead of the texture when it loads, whatever
-		 * the texture says, as in Fluxbox */
-		tex->pixmap_path = resolve_pixmap_file(style_dir, pixmap_str);
-	}
-}
-
-static void
 load_color(struct rc_database *db, const char *key, struct wm_color *color)
 {
 	struct wm_color c;

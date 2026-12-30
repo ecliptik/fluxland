@@ -51,7 +51,6 @@ add_project_arguments(cc.get_supported_arguments([
   '-Wendif-labels',
   '-Wstrict-aliasing=2',
   '-Woverflow',
-  '-Wmissing-prototypes',
   '-Wshadow',
   '-Wno-unused-parameter',
   # Security hardening
@@ -60,6 +59,10 @@ add_project_arguments(cc.get_supported_arguments([
   '-Wformat',
   '-Wformat-security',
 ]), language: 'c')
+
+# For the programs only: the tests #include sources, and stand in for the
+# functions of others without their headers
+program_args = cc.get_supported_arguments(['-Wmissing-prototypes'])
 
 # Security hardening: FORTIFY_SOURCE requires optimization
 if get_option('buildtype') != 'debug'
@@ -370,6 +373,7 @@ fluxland_exe = executable(
   files('src/main.c') + wm_sources,
   include_directories: [wm_inc],
   dependencies: wm_deps,
+  c_args: program_args,
   install: true,
 )
 
@@ -384,6 +388,7 @@ if get_option('wlcs')
     wm_sources + files('src/wlcs_shim.c'),
     include_directories: [wm_inc],
     dependencies: wm_deps + [threads, wayland_client_dep],
+    c_args: program_args,
     gnu_symbol_visibility: 'hidden',
     install: false,
   )
@@ -394,6 +399,7 @@ endif
 executable(
   'fluxland-ctl',
   files('tools/fluxland-ctl.c'),
+  c_args: program_args,
   install: true,
 )
 
@@ -424,6 +430,7 @@ executable(
   files('tools/fluxland-run.c', 'src/run_dialog.c'),
   fl_run_protocols,
   include_directories: include_directories('src'),
+  c_args: program_args,
   # sd-bus: its Browse button asks the desktop portal for a file
   dependencies: [dependency('wayland-client'), xkbcommon, pangocairo,
     sdbus_dep],

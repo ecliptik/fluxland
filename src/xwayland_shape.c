@@ -5,6 +5,8 @@
  * xwayland_shape.c - The X Shape extension for XWayland windows
  */
 
+#include "xwayland_shape.h"
+
 #ifdef WM_HAS_XWAYLAND
 
 #include <stdlib.h>
@@ -16,7 +18,6 @@
 #include <xcb/xcb.h>
 
 #include "server.h"
-#include "xwayland_shape.h"
 
 struct wm_xshape {
 	struct wm_server *server;

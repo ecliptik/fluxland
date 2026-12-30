@@ -20,6 +20,6 @@
 #endif
 
 /* Mark string for extraction without translating at runtime */
-#define N_(str) (str)
+#define N_(str) str
 
 #endif /* WM_I18N_H */

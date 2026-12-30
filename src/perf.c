@@ -5,9 +5,10 @@
  * perf.c - Compile-time performance profiling infrastructure
  */
 
+#include "perf.h"
+
 #ifdef WM_PERF_ENABLE
 
-#include "perf.h"
 #include <string.h>
 #include <wlr/util/log.h>
 

@@ -147,14 +147,18 @@ complete_path(const char *word, bool first_word, struct list *out)
 		if (strncmp(e->d_name, name, nlen) != 0)
 			continue;
 		char full[PATH_MAX];
-		snprintf(full, sizeof(full), "%s/%s", read_dir, e->d_name);
+		if (snprintf(full, sizeof(full), "%s/%s", read_dir,
+				e->d_name) >= (int)sizeof(full))
+			continue;
 		bool dir = is_directory(full);
 		/* A program wants a program or a directory to look in */
 		if (first_word && !dir && !is_executable_file(full))
 			continue;
 		char cand[PATH_MAX];
-		snprintf(cand, sizeof(cand), "%s%s%s", typed_dir, e->d_name,
-			dir ? "/" : "");
+		if (snprintf(cand, sizeof(cand), "%s%s%s", typed_dir,
+				e->d_name, dir ? "/" : "") >=
+				(int)sizeof(cand))
+			continue;
 		list_add(out, cand);
 	}
 	closedir(d);

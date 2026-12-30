@@ -280,9 +280,9 @@ cmd_get_windows(struct wm_server *server)
 		/* Its tabs: the first tab's id, the same for all of them */
 		unsigned tab_group = 0;
 		if (view->tab_group && view->tab_group->count > 1) {
-			struct wm_view *first = wl_container_of(
-				view->tab_group->views.next, first, tab_link);
-			tab_group = first->id;
+			struct wm_view *tab = wl_container_of(
+				view->tab_group->views.next, tab, tab_link);
+			tab_group = tab->id;
 		}
 
 		strbuf_appendf(&sb,

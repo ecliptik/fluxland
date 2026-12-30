@@ -122,7 +122,7 @@ wm_focus_nav_return_to_windows(struct wm_server *server)
 			WM_IPC_EVENT_FOCUS_CHANGED, buf);
 	}
 
-	wlr_log(WLR_DEBUG, "focus_nav: returned to windows");
+	wlr_log(WLR_DEBUG, "%s", "focus_nav: returned to windows");
 }
 
 void

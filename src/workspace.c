@@ -642,7 +642,7 @@ wm_workspace_add(struct wm_server *server)
 
 	struct wm_workspace *ws = workspace_create(server, name, new_index);
 	if (!ws) {
-		wlr_log(WLR_ERROR, "failed to add workspace");
+		wlr_log(WLR_ERROR, "%s", "failed to add workspace");
 		return;
 	}
 

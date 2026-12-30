@@ -22,6 +22,9 @@ struct wm_view;
 struct wm_server;
 
 /* The window's own say (an apps rule): follow the global setting, or not */
+struct wlr_box;
+struct wlr_fbox;
+
 enum wm_pseudo_rule {
 	WM_PSEUDO_FOLLOW = 0,
 	WM_PSEUDO_YES,

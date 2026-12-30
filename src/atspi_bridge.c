@@ -46,7 +46,7 @@ wm_atspi_bridge_create(struct wm_server *server)
 		return NULL;
 	}
 
-	wlr_log(WLR_INFO, "AT-SPI accessibility bridge enabled");
+	wlr_log(WLR_INFO, "%s", "AT-SPI accessibility bridge enabled");
 	return bridge;
 }
 
