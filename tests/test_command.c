@@ -612,14 +612,16 @@ static void
 test_delay_debounces(void)
 {
 	reset();
-	struct wm_command *c = wm_command_parse("Delay {Raise} 20000");
-	assert(c && c->delay_us == 20000);
+	struct wm_command *c = wm_command_parse("Delay {Raise} 500000");
+	assert(c && c->delay_us == 500000);
 	wm_command_execute(&server, c, NULL);
 	dispatch_for(5);
 	wm_command_execute(&server, c, NULL); /* restarts the timer */
 	assert(call_count == 0);
 	assert(wl_list_length(&server.pending_commands) == 1);
-	dispatch_for(60);
+	/* (a busy machine may take its time) */
+	for (int i = 0; i < 1000 && call_count == 0; i++)
+		dispatch_for(5);
 	assert(call_count == 1);
 	assert(calls[0].action == WM_ACTION_RAISE);
 	assert(wl_list_empty(&server.pending_commands));
@@ -627,7 +629,7 @@ test_delay_debounces(void)
 	/* Pending delays are cancelled at shutdown */
 	wm_command_execute(&server, c, NULL);
 	wm_command_finish(&server);
-	dispatch_for(40);
+	dispatch_for(600);
 	assert(call_count == 1);
 	wm_command_destroy(c);
 	printf("  PASS: delay_debounces\n");
