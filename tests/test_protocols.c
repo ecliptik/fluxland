@@ -812,13 +812,6 @@ wlr_cursor_attach_input_device(struct wlr_cursor *cursor,
 	g_cursor_attach_count++;
 }
 
-static struct wlr_xdg_toplevel *
-wlr_xdg_toplevel_try_from_wlr_surface(struct wlr_surface *surface)
-{
-	(void)surface;
-	return g_try_from_surface_result;
-}
-
 static void
 wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
 {

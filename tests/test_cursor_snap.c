@@ -104,8 +104,6 @@
 #define WM_LAYER_SHELL_H
 struct wlr_surface;
 struct wm_server;
-static struct wlr_surface *wm_layer_shell_exclusive_surface(struct wm_server *s)
-	{ (void)s; return NULL; }
 static void wm_layer_shell_focus_on_click(struct wm_server *s,
 	struct wlr_surface *surface) { (void)s; (void)surface; }
 #define WM_CURSOR_SNAP_H
@@ -209,7 +207,7 @@ wl_event_loop_add_idle(struct wl_event_loop *loop, void (*func)(void *),
 	(void)loop;
 	g_idle_func = func;
 	g_idle_data = data;
-	return (struct wl_event_source *)&g_idle_func;
+	return (void *)&g_idle_func;
 }
 
 static inline int
@@ -1209,12 +1207,6 @@ wlr_scene_node_set_position(struct wlr_scene_node *node, int x, int y)
 	g_set_position_count++;
 }
 
-static void
-wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled)
-{
-	if (node) node->enabled = enabled;
-}
-
 static int g_node_place_below_count;
 static void
 wlr_scene_node_reparent(struct wlr_scene_node *node,
@@ -1370,12 +1362,6 @@ wlr_xdg_toplevel_set_size(struct wlr_xdg_toplevel *toplevel,
 	if (toplevel) { toplevel->width = w; toplevel->height = h; }
 	g_set_size_count++;
 	return 0;
-}
-
-static void
-wlr_xdg_toplevel_send_close(struct wlr_xdg_toplevel *toplevel)
-{
-	(void)toplevel;
 }
 
 static void
@@ -1568,24 +1554,13 @@ void wm_spawn_command(const char *cmd) { (void)cmd; }
 
 static void wm_view_raise(struct wm_view *view)
 	{ (void)view; g_view_raise_count++; }
-static void wm_view_lower(struct wm_view *view)
-	{ (void)view; }
-static void wm_view_toggle_maximize(struct wm_view *view)
-	{ (void)view; }
-static void wm_view_minimize(struct wm_view *view)
-	{ (void)view; }
 static void wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
 	{ (void)view; (void)surface; g_focus_view_count++; }
 static void wm_unfocus_current(struct wm_server *server)
 	{ (void)server; }
-static void wm_view_begin_interactive(struct wm_view *view,
-	enum wm_cursor_mode mode, uint32_t edges)
-	{ (void)view; (void)mode; (void)edges; g_begin_interactive_count++; }
 static void wm_view_get_geometry(struct wm_view *view, struct wlr_box *box)
 	{ (void)view; box->x = 0; box->y = 0;
 	  box->width = 800; box->height = 600; }
-static void wm_view_set_sticky(struct wm_view *view, bool sticky)
-	{ (void)view; (void)sticky; }
 static struct wm_workspace g_workspaces[4] = { {0}, {1}, {2}, {3} };
 static int g_active_ws;
 static int g_take_to_ws = -1, g_send_to_ws = -1, g_switch_to_ws = -1;
@@ -1623,8 +1598,6 @@ static bool wm_decoration_tab_size(struct wm_decoration *d, int *w, int *h)
 static void wm_decoration_get_extents(struct wm_decoration *d,
 	int *top, int *bottom, int *left, int *right)
 	{ (void)d; *top = 20; *bottom = 6; *left = *right = 1; }
-static void wm_decoration_set_shaded(struct wm_decoration *d, bool s,
-	struct wm_style *st) { (void)d; (void)s; (void)st; }
 static void wm_decoration_set_pressed(struct wm_decoration *d,
 	struct wm_decor_button *b, struct wm_style *st)
 	{ (void)d; (void)b; (void)st; }
@@ -1657,13 +1630,8 @@ static bool wm_menu_handle_motion(struct wm_server *s, double x, double y)
 static bool wm_menu_handle_button(struct wm_server *s, double x, double y,
 	uint32_t btn, bool p) { (void)s; (void)x; (void)y; (void)btn;
 	(void)p; return false; }
-static void wm_menu_show_root(struct wm_server *s, int x, int y)
-	{ (void)s; (void)x; (void)y; }
-static void wm_menu_show_window(struct wm_server *s, int x, int y)
-	{ (void)s; (void)x; (void)y; }
 static void wm_menu_show_window_list(struct wm_server *s, int x, int y)
 	{ (void)s; (void)x; (void)y; }
-static void wm_menu_hide_all(struct wm_server *s) { (void)s; }
 static struct wm_mousebind *mousebind_find(struct wl_list *bindings,
 	uint32_t ctx, enum wm_mouse_event event,
 	uint32_t button, uint32_t mods)
@@ -1712,8 +1680,6 @@ static void wm_tab_group_move_right(struct wm_tab_group *g,
 	struct wm_view *v) { (void)g; (void)v; }
 static void wm_tab_group_move_left(struct wm_tab_group *g,
 	struct wm_view *v) { (void)g; (void)v; }
-static void wm_view_activate_tab(struct wm_view *v, int idx)
-	{ (void)v; (void)idx; }
 static cairo_surface_t *wm_render_text(const char *text,
 	const struct wm_font *f, const struct wm_color *c,
 	int max_w, int *ow, int *oh, enum wm_justify j, float sc)
@@ -1725,14 +1691,7 @@ static cairo_surface_t *wm_render_text(const char *text,
 		*oh = 0;
 	return NULL;
 }
-static bool safe_atoi(const char *s, int *out)
-	{ if (!s || !*s) return false; char *end;
-	  long val = strtol(s, &end, 10);
-	  if (end == s || *end != '\0') return false;
-	  *out = (int)val; return true; }
 
-static int wm_systray_get_width(struct wm_systray *systray)
-	{ (void)systray; return 0; }
 static bool wm_systray_handle_click(struct wm_systray *systray,
 	double x, double y, uint32_t button)
 	{ (void)systray; (void)x; (void)y; (void)button; return false; }
@@ -1740,7 +1699,6 @@ static bool wm_systray_handle_click(struct wm_systray *systray,
 #ifdef closefrom
 #undef closefrom
 #endif
-static void closefrom(int fd) { (void)fd; }
 
 /* --- Include cursor source files directly --- */
 
@@ -3250,7 +3208,7 @@ test_handle_cursor_button_tap(void)
 	release.state = WL_POINTER_BUTTON_STATE_RELEASED;
 	struct wl_listener *button = &test_server.cursor_button;
 	struct wm_mouse_state *ms = &test_server.mouse_state;
-	test_server.wl_event_loop = (struct wl_event_loop *)&ptr;
+	test_server.wl_event_loop = (void *)&ptr;
 	test_cursor.x = 500;
 	test_cursor.y = 400;
 	reset_globals();
@@ -3904,7 +3862,7 @@ test_get_cursor_context_popup_surface(void)
 	g_node_at = &buffer.node;
 	g_scene_surface = &scene_surface;
 
-	struct wm_view *view = (struct wm_view *)&buffer;
+	struct wm_view *view = (void *)&buffer;
 	uint32_t ctx = get_cursor_context(&test_server, &view);
 	assert(ctx == 0);
 	assert(view == NULL);

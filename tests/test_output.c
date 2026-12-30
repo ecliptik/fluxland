@@ -485,10 +485,6 @@ static struct wlr_output_mode *
 wlr_output_preferred_mode(struct wlr_output *o)
 { (void)o; return &g_preferred_mode; }
 
-static void
-wlr_output_effective_resolution(struct wlr_output *o, int *w, int *h)
-{ *w = o->width; *h = o->height; }
-
 static struct wlr_scene_output g_stub_scene_output;
 
 static struct wlr_scene_output *

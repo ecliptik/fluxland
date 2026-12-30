@@ -101,8 +101,8 @@ test_solid_texture(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/solid_texture.png", ref_dir);
 	snprintf(diff_path, sizeof(diff_path), "%s/solid_texture_diff.png",
 		 diff_dir);
@@ -150,8 +150,8 @@ test_gradient_texture(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/gradient_texture.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path), "%s/gradient_texture_diff.png",
@@ -200,8 +200,8 @@ test_horizontal_gradient(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/horizontal_gradient.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -250,8 +250,8 @@ test_sunken_texture(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/sunken_texture.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path), "%s/sunken_texture_diff.png",
@@ -300,8 +300,8 @@ test_interlaced_texture(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/interlaced_texture.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -382,8 +382,8 @@ test_button_glyphs(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/button_glyphs.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path), "%s/button_glyphs_diff.png",
@@ -457,8 +457,8 @@ test_text_rendering(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/text_rendering.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path), "%s/text_rendering_diff.png",
@@ -566,8 +566,8 @@ test_titlebar_composition(void)
 
 	cairo_destroy(cr);
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/titlebar_composition.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -717,8 +717,8 @@ test_diagonal_gradient(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/diagonal_gradient.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -767,8 +767,8 @@ test_crossdiagonal_gradient(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path),
 		 "%s/crossdiagonal_gradient.png", ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -817,8 +817,8 @@ test_pipecross_gradient(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/pipecross_gradient.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -867,8 +867,8 @@ test_rectangle_gradient(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/rectangle_gradient.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -917,8 +917,8 @@ test_pyramid_gradient(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/pyramid_gradient.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -967,8 +967,8 @@ test_elliptic_gradient(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/elliptic_gradient.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -1040,8 +1040,8 @@ test_text_left_justify(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/text_left_justify.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -1114,8 +1114,8 @@ test_text_right_justify(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/text_right_justify.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),
@@ -1165,8 +1165,8 @@ test_bevel2_texture(void)
 		return;
 	}
 
-	char ref_path[1024];
-	char diff_path[1024];
+	char ref_path[1100];
+	char diff_path[1100];
 	snprintf(ref_path, sizeof(ref_path), "%s/bevel2_texture.png",
 		 ref_dir);
 	snprintf(diff_path, sizeof(diff_path),

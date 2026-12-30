@@ -649,14 +649,6 @@ wlr_scene_tree_create(struct wlr_scene_tree *parent)
 	return &g_scene_tree;
 }
 
-static void
-wlr_output_effective_resolution(struct wlr_output *output,
-	int *width, int *height)
-{
-	*width = output->width;
-	*height = output->height;
-}
-
 /* --- output.c stand-ins --- */
 
 static int g_arrange_count;
@@ -841,13 +833,6 @@ wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
 	(void)view;
 	(void)surface;
 	g_focus_view_count++;
-}
-
-static void
-wm_view_raise(struct wm_view *view)
-{
-	(void)view;
-	g_view_raise_count++;
 }
 
 static int g_minimize_count;

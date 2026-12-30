@@ -446,14 +446,6 @@ wlr_scene_subsurface_tree_create(struct wlr_scene_tree *parent,
 	return wlr_scene_tree_create(parent);
 }
 
-static void
-wlr_output_effective_resolution(struct wlr_output *output,
-	int *width, int *height)
-{
-	*width = output->width;
-	*height = output->height;
-}
-
 /* --- output.c stand-ins --- */
 
 static void
@@ -1001,7 +993,7 @@ test_slit_load_slitlist_roundtrip(void)
 
 	/* Write test data */
 	const char *data = "AppAlpha\nAppBeta\nAppGamma\n";
-	write(fd, data, strlen(data));
+	assert(write(fd, data, strlen(data)) == (ssize_t)strlen(data));
 	close(fd);
 
 	/* Load the slitlist */
@@ -1035,7 +1027,7 @@ test_slit_load_slitlist_empty_lines(void)
 
 	/* Some empty lines mixed in */
 	const char *data = "AppA\n\nAppB\n\n\nAppC\n";
-	write(fd, data, strlen(data));
+	assert(write(fd, data, strlen(data)) == (ssize_t)strlen(data));
 	close(fd);
 
 	struct wm_slit slit;

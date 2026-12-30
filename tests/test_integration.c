@@ -62,8 +62,8 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 /* Build paths relative to a base test directory */
-static char test_base[512];
-static char test_runtime[512];
+static char test_base[64];
+static char test_runtime[128];
 static char test_config_home[512];
 static char test_config_dir[512];
 static char test_init_file[512];
@@ -220,8 +220,9 @@ main(void)
 		setenv("FLUXLAND_CONFIG_DIR", test_config_dir, 1);
 
 		/* Redirect stdout/stderr to /dev/null to reduce noise */
-		freopen("/dev/null", "w", stdout);
-		freopen("/dev/null", "w", stderr);
+		if (!freopen("/dev/null", "w", stdout) ||
+		    !freopen("/dev/null", "w", stderr))
+			_exit(127);
 
 		execl(compositor_bin, "fluxland", (char *)NULL);
 		/* If exec fails, exit with a distinguishable code */

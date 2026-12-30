@@ -129,7 +129,8 @@ struct wlr_xdg_toplevel {
 };
 
 /* wlr_log no-op */
-#define wlr_log(verb, fmt, ...) ((void)0)
+#define wlr_log(verb, fmt, ...) \
+	do { if (0) printf(fmt, __VA_ARGS__); } while (0)
 #define WLR_ERROR 1
 #define WLR_DEBUG 7
 
@@ -566,7 +567,6 @@ static struct wm_toolbar test_toolbar;
 static struct wlr_output_layout test_output_layout;
 static struct wlr_scene_tree test_normal_tree;
 static struct wlr_scene_tree test_overlay_tree;
-static struct wlr_scene_tree test_sticky_tree_init;
 
 /* Mock views for workspace switch tests */
 #define MAX_TEST_VIEWS 8

@@ -365,14 +365,6 @@ wlr_xdg_toplevel_set_size(struct wlr_xdg_toplevel *t, int w, int h)
 
 static int stub_set_pos_x, stub_set_pos_y;
 static int stub_set_pos_called;
-static void
-wlr_scene_node_set_position(struct wlr_scene_node *n, int x, int y)
-{
-	(void)n;
-	stub_set_pos_x = x;
-	stub_set_pos_y = y;
-	stub_set_pos_called++;
-}
 
 static void
 wlr_scene_node_set_enabled(struct wlr_scene_node *n, bool enabled)
@@ -401,23 +393,6 @@ wlr_session_change_vt(struct wlr_session *session, unsigned vt)
 	(void)session;
 	stub_vt_switch_called++;
 	stub_vt_number = vt;
-}
-
-static struct wl_client *
-wl_resource_get_client(struct wl_resource *r)
-{
-	(void)r;
-	return NULL;
-}
-
-static void
-wl_client_get_credentials(struct wl_client *c, pid_t *pid,
-	uid_t *uid, gid_t *gid)
-{
-	(void)c;
-	if (pid) *pid = 0;
-	if (uid) *uid = 0;
-	if (gid) *gid = 0;
 }
 
 static uint32_t stub_modifiers_value;
@@ -1247,10 +1222,10 @@ void wm_view_note_key(struct wm_view *v, uint32_t sym)
 	{ (void)v; (void)sym; stub_note_key_count++; }
 static struct wm_view *stub_presented;
 void wm_view_present(struct wm_view *v) { stub_presented = v; }
-static char stub_xprop[128];
+static char stub_xprop[1100];
 void wm_view_set_xprop(struct wm_view *v, const char *n, const char *val)
 	{ (void)v; snprintf(stub_xprop, sizeof(stub_xprop), "%s=%s", n, val); }
-static char stub_relabel[128];
+static char stub_relabel[1100];
 bool wm_toolbar_relabel_button(struct wm_toolbar *t, const char *n,
 	const char *l)
 	{ (void)t; snprintf(stub_relabel, sizeof(stub_relabel), "%s|%s", n, l);
@@ -1400,7 +1375,7 @@ void wm_decoration_set_shaded(struct wm_decoration *d, bool shaded, struct wm_st
 
 int style_load(struct wm_style *s, const char *p) { (void)s; (void)p; stub_style_load_count++; return 0; }
 void wm_server_set_style(struct wm_server *s, const char *p);
-static char stub_resource[256];
+static char stub_resource[1100];
 int config_set_resource(struct wm_config *c, const char *k, const char *v)
 {
 	(void)c;
@@ -1443,7 +1418,7 @@ void wm_server_reload_keys(struct wm_server *s, bool keep)
 bool config_file_changed(const char *p, time_t *m)
 	{ (void)p; (void)m; return false; }
 /* mousebind.h */
-static char stub_mouse_mode[64];
+static char stub_mouse_mode[1100];
 void mousebind_set_mode(const char *m)
 	{ snprintf(stub_mouse_mode, sizeof(stub_mouse_mode), "%s", m); }
 bool
@@ -1614,6 +1589,7 @@ wm_window_list_finish(struct wm_window_list_spec *spec)
 #define WLR_UTIL_BOX_H
 static inline bool wlr_box_empty(const struct wlr_box *b)
 	{ return !b || b->width <= 0 || b->height <= 0; }
+#undef _POSIX_C_SOURCE	/* it sets its own */
 #include "fbcompat.c"
 
 /* wallpaper.c */
@@ -4740,12 +4716,6 @@ test_action_prev_window_no_arg(void)
 /* ====================================================================
  * Group T: NEXT_GROUP / PREV_GROUP
  * ==================================================================== */
-
-static struct wm_tab_group test_groups[3];
-
-
-
-
 
 /* ====================================================================
  * Group U: SET_ENV with space format blocked

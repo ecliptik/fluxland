@@ -250,65 +250,9 @@ setup(void)
 	stub_active_workspace = NULL;
 }
 
-/* --- Mock objects for Group B tests --- */
-
-static struct wm_view mock_view;
-static struct wm_tab_group mock_tab_group;
-static struct wm_toolbar mock_toolbar;
-static struct wm_slit mock_slit;
-
-static void
-setup_with_view(void)
-{
-	setup();
-	memset(&mock_view, 0, sizeof(mock_view));
-	mock_view.server = &test_server;
-	mock_view.mapped = true;
-	mock_view.focus_alpha = 255;
-	mock_view.unfocus_alpha = 200;
-	test_server.focused_view = &mock_view;
-}
-
-static void
-setup_with_tabbed_view(void)
-{
-	setup_with_view();
-	memset(&mock_tab_group, 0, sizeof(mock_tab_group));
-	wl_list_init(&mock_tab_group.views);
-	mock_tab_group.active_view = &mock_view;
-	mock_tab_group.count = 1;
-	mock_view.tab_group = &mock_tab_group;
-}
-
-static void
-setup_with_toolbar_slit(void)
-{
-	setup();
-	memset(&mock_toolbar, 0, sizeof(mock_toolbar));
-	memset(&mock_slit, 0, sizeof(mock_slit));
-	test_server.toolbar = &mock_toolbar;
-	test_server.slit = &mock_slit;
-}
-
-/* --- Mock objects for Group C tests (wlroots-dependent actions) --- */
-
-static struct wlr_xdg_toplevel mock_xdg_toplevel;
-static struct wlr_xdg_surface mock_xdg_surface;
-static struct wlr_surface mock_surface;
-static struct wlr_scene_tree mock_scene_tree;
-static struct wm_decoration mock_decoration;
-static struct wm_style mock_style;
-static struct wlr_cursor mock_cursor;
-
-/* Listener callbacks for Maximize/Fullscreen/Minimize */
+/* Maximize/Fullscreen/Minimize */
 static int stub_maximize_called;
-static void mock_request_maximize(struct wl_listener *l, void *data)
-	{ (void)l; (void)data; stub_maximize_called++; }
-
 static int stub_fullscreen_called;
-static void mock_request_fullscreen(struct wl_listener *l, void *data)
-	{ (void)l; (void)data; stub_fullscreen_called++; }
-
 static int stub_minimize_called;
 static void mock_request_minimize(struct wl_listener *l, void *data)
 	{ (void)l; (void)data; stub_minimize_called++; }
@@ -323,54 +267,6 @@ void wm_view_minimize(struct wm_view *v)
  * Setup a view with full mock wlroots objects for Group C tests.
  * Provides xdg_toplevel, scene_tree, decoration, style, and cursor.
  */
-static void
-setup_with_wlr_view(void)
-{
-	setup();
-	memset(&mock_view, 0, sizeof(mock_view));
-	memset(&mock_xdg_toplevel, 0, sizeof(mock_xdg_toplevel));
-	memset(&mock_xdg_surface, 0, sizeof(mock_xdg_surface));
-	memset(&mock_surface, 0, sizeof(mock_surface));
-	memset(&mock_scene_tree, 0, sizeof(mock_scene_tree));
-	memset(&mock_decoration, 0, sizeof(mock_decoration));
-	memset(&mock_style, 0, sizeof(mock_style));
-	memset(&mock_cursor, 0, sizeof(mock_cursor));
-
-	/* Wire up xdg_toplevel -> base -> surface/resource */
-	mock_xdg_toplevel.base = &mock_xdg_surface;
-	mock_xdg_surface.surface = &mock_surface;
-
-	/* Wire up view */
-	mock_view.server = &test_server;
-	mock_view.xdg_toplevel = &mock_xdg_toplevel;
-	mock_view.scene_tree = &mock_scene_tree;
-	mock_view.decoration = &mock_decoration;
-	mock_view.focus_alpha = 255;
-	mock_view.unfocus_alpha = 200;
-
-	/* Set up listener callbacks */
-	mock_view.request_maximize.notify = mock_request_maximize;
-	mock_view.request_fullscreen.notify = mock_request_fullscreen;
-	mock_view.request_minimize.notify = mock_request_minimize;
-
-	/* Wire up server */
-	test_server.focused_view = &mock_view;
-	test_server.style = &mock_style;
-	test_server.cursor = &mock_cursor;
-	mock_cursor.x = 100;
-	mock_cursor.y = 200;
-
-	/* Reset tracking counters */
-	stub_close_called = 0;
-	stub_set_size_w = 0;
-	stub_set_size_h = 0;
-	stub_set_pos_x = 0;
-	stub_set_pos_y = 0;
-	stub_terminate_called = 0;
-	stub_maximize_called = 0;
-	stub_fullscreen_called = 0;
-	stub_minimize_called = 0;
-}
 
 /* Check that response JSON contains "success":true */
 static bool

@@ -132,10 +132,6 @@ struct wlr_output_state { int dummy; };
 static void wlr_output_state_finish(struct wlr_output_state *s)
 { (void)s; }
 
-static void
-wlr_output_effective_resolution(struct wlr_output *o, int *w, int *h)
-{ *w = o->width; *h = o->height; }
-
 struct wlr_output_layout {
 	struct {
 		struct wl_signal change;

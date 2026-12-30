@@ -32,9 +32,9 @@
 
 #define PATH_MAX_BUF 1024
 
-static char test_base[PATH_MAX_BUF];
+static char test_base[64];
 static bool compositor_failed;
-static char test_runtime[PATH_MAX_BUF];
+static char test_runtime[128];
 static char test_config_home[PATH_MAX_BUF];
 static char test_config_dir[PATH_MAX_BUF];
 static char test_init_file[PATH_MAX_BUF];
@@ -193,12 +193,13 @@ harness_start_compositor(const char **out_socket)
 		setenv("FLUXLAND_CONFIG_DIR", test_config_dir, 1);
 
 		/* Keep the log for diagnosing skips and failures */
-		char log_path[512];
+		char log_path[PATH_MAX_BUF + 32];
 		snprintf(log_path, sizeof(log_path), "%s/compositor.log",
 			test_base);
-		freopen("/dev/null", "w", stdout);
-		if (!freopen(log_path, "w", stderr))
-			freopen("/dev/null", "w", stderr);
+		if (!freopen("/dev/null", "w", stdout) ||
+		    (!freopen(log_path, "w", stderr) &&
+		     !freopen("/dev/null", "w", stderr)))
+			_exit(127);
 
 		execl(compositor_bin, "fluxland", (char *)NULL);
 		_exit(127);

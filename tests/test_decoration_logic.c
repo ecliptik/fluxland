@@ -501,13 +501,6 @@ static void test_xdg_geometry(struct wlr_xdg_surface *surface,
 	box->height = 600;
 }
 
-static uint32_t wlr_xdg_toplevel_set_size(struct wlr_xdg_toplevel *tl,
-	int w, int h)
-{
-	(void)tl; (void)w; (void)h;
-	return 0;
-}
-
 static void wl_signal_add(struct wl_signal *signal, struct wl_listener *listener)
 {
 	(void)signal; (void)listener;
@@ -614,7 +607,6 @@ static void cairo_rectangle(cairo_t *cr, double x, double y, double w, double h)
 }
 static void cairo_fill(cairo_t *cr) { (void)cr; }
 static void cairo_set_fill_rule(cairo_t *cr, int rule) { (void)cr; (void)rule; }
-static void cairo_new_sub_path(cairo_t *cr) { (void)cr; }
 static void cairo_save(cairo_t *cr) { (void)cr; }
 static void cairo_restore(cairo_t *cr) { (void)cr; }
 static void cairo_translate(cairo_t *cr, double x, double y) { (void)cr; (void)x; (void)y; }
@@ -682,13 +674,6 @@ wm_load_pixmap(const char *path, int width, int height)
 {
 	(void)path; (void)width; (void)height;
 	return NULL;
-}
-
-static void
-wm_render_rounded_rect_path(cairo_t *cr, double x, double y,
-	double w, double h, double r, uint8_t corners)
-{
-	(void)cr; (void)x; (void)y; (void)w; (void)h; (void)r; (void)corners;
 }
 
 /* --- Perf stubs (decoration.c includes perf.h) --- */

@@ -528,7 +528,7 @@ int sd_bus_get_name_creds(sd_bus *bus, const char *name, uint64_t mask,
 	(void)bus; (void)name; (void)mask;
 	if (g_creds_pid <= 0)
 		return -2;
-	*creds = (sd_bus_creds *)&g_creds_pid;
+	*creds = (void *)&g_creds_pid;
 	return 0;
 }
 
@@ -1287,7 +1287,7 @@ test_bus_sources_follow_what_sd_bus_wants(void)
 	sd_bus *saved_bus = systray->bus;
 	systray->bus = (sd_bus *)systray;
 	systray->bus_event = (struct wl_event_source *)systray;
-	systray->bus_timer = (struct wl_event_source *)&systray->x;
+	systray->bus_timer = (void *)&systray->x;
 
 	g_bus_events = POLLIN;
 	g_bus_timeout = UINT64_MAX;
@@ -1330,7 +1330,7 @@ test_bus_lost(void)
 	sd_bus *saved_bus = systray->bus;
 	systray->bus = (sd_bus *)systray;
 	systray->bus_event = (struct wl_event_source *)systray;
-	systray->bus_timer = (struct wl_event_source *)&systray->x;
+	systray->bus_timer = (void *)&systray->x;
 	add_test_item(systray, ":1.61", true);
 
 	g_sdbus_process_ret = -EINVAL;

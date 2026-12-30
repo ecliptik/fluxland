@@ -12,7 +12,9 @@
  */
 
 #define _POSIX_C_SOURCE 200809L
+#ifndef WM_HAS_XWAYLAND
 #define WM_HAS_XWAYLAND
+#endif
 
 #include <assert.h>
 #include <cairo.h>
@@ -597,13 +599,6 @@ wlr_scene_node_place_below(struct wlr_scene_node *node,
 }
 
 static void
-wlr_scene_node_destroy(struct wlr_scene_node *node)
-{
-	(void)node;
-	g_tree_destroy_count++;
-}
-
-static void
 wlr_scene_node_set_position(struct wlr_scene_node *node, int x, int y)
 {
 	node->x = x;
@@ -661,7 +656,7 @@ static bool g_session_locked;
 static bool wm_session_is_locked(struct wm_server *s)
 	{ (void)s; return g_session_locked; }
 
-/* --- fluxland types (must match view.h / server.h / xwayland.h) --- */
+/* --- fluxland types (must match view.h / test_server.h / xwayland.h) --- */
 
 enum wm_cursor_mode {
 	WM_CURSOR_PASSTHROUGH = 0,
@@ -814,7 +809,7 @@ void wm_xwayland_sync_positions(struct wm_server *server);
 
 /* --- view.c and friends, recorded --- */
 
-static struct wm_server server;
+static struct wm_server test_server;
 static struct wlr_seat seat;
 static struct wlr_scene_tree popup_tree;
 static struct wlr_scene_tree override_tree;
@@ -995,7 +990,7 @@ void
 wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
 {
 	(void)surface;
-	server.focused_view = view;
+	test_server.focused_view = view;
 	g_focus_count++;
 	g_focus_view = view;
 }
@@ -1092,19 +1087,19 @@ wm_view_rule_holds_geometry(struct wm_view *v, bool *pos, bool *size)
 static void
 reset(void)
 {
-	memset(&server, 0, sizeof(server));
+	memset(&test_server, 0, sizeof(test_server));
 	memset(&seat, 0, sizeof(seat));
 	memset(&popup_tree, 0, sizeof(popup_tree));
 	popup_tree.node.enabled = true;
 	memset(&override_tree, 0, sizeof(override_tree));
 	override_tree.node.enabled = true;
-	server.seat = &seat;
-	server.xdg_popup_tree = &popup_tree;
-	server.xwayland_override_tree = &override_tree;
-	server.slit = &slit;
-	wl_list_init(&server.views);
-	wl_list_init(&server.xwayland_unmanaged);
-	struct wm_xwayland_atoms *a = &server.xwayland_atoms;
+	test_server.seat = &seat;
+	test_server.xdg_popup_tree = &popup_tree;
+	test_server.xwayland_override_tree = &override_tree;
+	test_server.slit = &slit;
+	wl_list_init(&test_server.views);
+	wl_list_init(&test_server.xwayland_unmanaged);
+	struct wm_xwayland_atoms *a = &test_server.xwayland_atoms;
 	a->net_wm_window_type_normal = ATOM_NORMAL;
 	a->net_wm_window_type_dialog = ATOM_DIALOG;
 	a->net_wm_window_type_splash = ATOM_SPLASH;
@@ -1189,7 +1184,7 @@ fake_set_type(struct fake_x11 *f, xcb_atom_t type)
 static void
 fake_create(struct fake_x11 *f)
 {
-	handle_xwayland_new_surface(&server.xwayland_new_surface, &f->xs);
+	handle_xwayland_new_surface(&test_server.xwayland_new_surface, &f->xs);
 	f->xs.surface = &f->surface;
 	wl_signal_emit(&f->xs.events.associate, NULL);
 }
@@ -1230,7 +1225,7 @@ test_classify(void)
 {
 	reset();
 	struct fake_x11 f;
-	const struct wm_xwayland_atoms *a = &server.xwayland_atoms;
+	const struct wm_xwayland_atoms *a = &test_server.xwayland_atoms;
 
 	fake_init(&f, true);
 	assert(wm_xwayland_classify(&f.xs, a) == WM_XW_UNMANAGED);
@@ -1269,7 +1264,7 @@ test_classify(void)
 	/* An unresolved atom (XCB_ATOM_NONE) never matches */
 	fake_init(&f, false);
 	fake_set_type(&f, XCB_ATOM_NONE);
-	server.xwayland_atoms.net_wm_window_type_dock = XCB_ATOM_NONE;
+	test_server.xwayland_atoms.net_wm_window_type_dock = XCB_ATOM_NONE;
 	assert(wm_xwayland_classify(&f.xs, a) == WM_XW_MANAGED);
 	printf("  PASS: classify\n");
 }
@@ -1290,13 +1285,13 @@ test_new_surface_routing(void)
 	assert(v && v->type == WM_VIEW_XWAYLAND);
 	assert(v->impl == &xwayland_view_impl);
 	assert(v->xsurface == &managed.xs);
-	assert(wl_list_length(&server.views) == 1);
-	assert(wl_list_length(&server.xwayland_unmanaged) == 1);
+	assert(wl_list_length(&test_server.views) == 1);
+	assert(wl_list_length(&test_server.xwayland_unmanaged) == 1);
 
 	fake_destroy(&managed);
 	fake_destroy(&or);
-	assert(wl_list_length(&server.views) == 0);
-	assert(wl_list_length(&server.xwayland_unmanaged) == 0);
+	assert(wl_list_length(&test_server.views) == 0);
+	assert(wl_list_length(&test_server.xwayland_unmanaged) == 0);
 	assert(g_destroy_common_count == 1);
 	printf("  PASS: new_surface_routing\n");
 }
@@ -1453,7 +1448,7 @@ test_map_motif_partial_frames(void)
 static void
 test_map_motif_buttons(void)
 {
-	static xcb_connection_t *conn_token = (xcb_connection_t *)&conn_token;
+	static xcb_connection_t *conn_token = (void *)&conn_token;
 	static struct wlr_xwayland fake_xwayland;
 	g_xwm_conn = conn_token;
 
@@ -1474,8 +1469,8 @@ test_map_motif_buttons(void)
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		reset();
-		server.xwayland = &fake_xwayland;
-		server.xwayland_atoms.motif_wm_hints = 77;
+		test_server.xwayland = &fake_xwayland;
+		test_server.xwayland_atoms.motif_wm_hints = 77;
 		memcpy(g_xprop_value, cases[i].prop, 20);
 		g_xprop_len = 20;
 		struct fake_x11 f;
@@ -1492,8 +1487,8 @@ test_map_motif_buttons(void)
 
 	/* No property at all */
 	reset();
-	server.xwayland = &fake_xwayland;
-	server.xwayland_atoms.motif_wm_hints = 77;
+	test_server.xwayland = &fake_xwayland;
+	test_server.xwayland_atoms.motif_wm_hints = 77;
 	g_xprop_len = -1;
 	struct fake_x11 f;
 	fake_init(&f, false);
@@ -1528,7 +1523,7 @@ test_map_dockapps_go_to_slit(void)
 
 	/* Without a slit they're ordinary windows */
 	reset();
-	server.slit = NULL;
+	test_server.slit = NULL;
 	fake_init(&dock, false);
 	fake_set_type(&dock, ATOM_DOCK);
 	fake_create(&dock);
@@ -1672,7 +1667,7 @@ test_configure_mapped(void)
 	/* Frame at (100, 50); client area offset by the decoration */
 	wm_view_move(v, 100, 50);
 	wlr_scene_node_set_position(&xview->surface_tree->node, 1, 19);
-	wm_xwayland_sync_positions(&server);
+	wm_xwayland_sync_positions(&test_server);
 	assert(f.xs.x == 101 && f.xs.y == 69);
 
 	/* Size-only request: honoured where the window is */
@@ -1842,7 +1837,7 @@ test_activate_focus_stealing(void)
 	fake_map(&c);
 
 	/* Nothing focused: granted */
-	server.focused_view = NULL;
+	test_server.focused_view = NULL;
 	wl_signal_emit(&a.xs.events.request_activate, NULL);
 	assert(g_focus_view == view_of(&a));
 
@@ -1872,7 +1867,7 @@ test_activate_focus_stealing(void)
 	assert(g_focus_count == 0);
 	assert(g_token_consumed == 1);
 	a.xs.startup_id = NULL;
-	server.focused_view = view_of(&b);
+	test_server.focused_view = view_of(&b);
 
 	/* A minimized window of the same client is restored */
 	view_of(&a)->scene_tree->node.enabled = false;
@@ -2006,11 +2001,11 @@ test_sync_positions(void)
 	v->y = 400;
 	wlr_scene_node_set_position(&v->scene_tree->node, 500, 400);
 	g_configure_count = 0;
-	wm_xwayland_sync_positions(&server);
+	wm_xwayland_sync_positions(&test_server);
 	assert(g_configure_count == 1);
 	assert(f.xs.x == 500 && f.xs.y == 400);
 	/* Already in sync: nothing sent */
-	wm_xwayland_sync_positions(&server);
+	wm_xwayland_sync_positions(&test_server);
 	assert(g_configure_count == 1);
 
 	fake_unmap(&f);
@@ -2075,14 +2070,14 @@ test_unmanaged(void)
 	fake_init(&win, false);
 	fake_create(&win);
 	fake_map(&win);
-	server.focused_view = view_of(&win);
+	test_server.focused_view = view_of(&win);
 	seat.keyboard_state.focused_surface = &menu.surface;
 	fake_unmap(&menu);
 	assert(wm_xshape_tree(u->shape) == NULL);
 	assert(g_kb_enter_surface == &win.surface);
 
 	fake_destroy(&menu);
-	assert(wl_list_length(&server.xwayland_unmanaged) == 0);
+	assert(wl_list_length(&test_server.xwayland_unmanaged) == 0);
 	fake_unmap(&win);
 	fake_destroy(&win);
 	printf("  PASS: unmanaged\n");
@@ -2166,26 +2161,26 @@ test_override_redirect_changes(void)
 	fake_init(&f, false);
 	fake_create(&f);
 	fake_map(&f);
-	assert(wl_list_length(&server.views) == 1);
+	assert(wl_list_length(&test_server.views) == 1);
 
 	/* Becomes override-redirect while mapped */
 	f.xs.override_redirect = true;
 	wl_signal_emit(&f.xs.events.set_override_redirect, NULL);
-	assert(wl_list_length(&server.views) == 0);
-	assert(wl_list_length(&server.xwayland_unmanaged) == 1);
+	assert(wl_list_length(&test_server.views) == 0);
+	assert(wl_list_length(&test_server.xwayland_unmanaged) == 1);
 	struct wm_xwayland_unmanaged *u = f.xs.data;
 	assert(u && wm_xshape_tree(u->shape));
 
 	/* And back */
 	f.xs.override_redirect = false;
 	wl_signal_emit(&f.xs.events.set_override_redirect, NULL);
-	assert(wl_list_length(&server.xwayland_unmanaged) == 0);
-	assert(wl_list_length(&server.views) == 1);
+	assert(wl_list_length(&test_server.xwayland_unmanaged) == 0);
+	assert(wl_list_length(&test_server.views) == 1);
 	assert(view_of(&f)->mapped);
 
 	fake_unmap(&f);
 	fake_destroy(&f);
-	assert(wl_list_length(&server.views) == 0);
+	assert(wl_list_length(&test_server.views) == 0);
 	printf("  PASS: override_redirect_changes\n");
 }
 
@@ -2222,7 +2217,7 @@ remove_resources_file(const char *path)
 static void
 test_apply_resources(void)
 {
-	static xcb_connection_t *conn_token = (xcb_connection_t *)&conn_token;
+	static xcb_connection_t *conn_token = (void *)&conn_token;
 	static struct wlr_xwayland fake_xwayland;
 	struct wm_config config;
 	memset(&config, 0, sizeof(config));

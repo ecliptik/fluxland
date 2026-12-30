@@ -855,7 +855,7 @@ test_tablet_pad_setup(void)
 	wl_signal_init(&pad.events.attach_tablet);
 
 	/* wlr_tablet_pad_from_input_device casts to wlr_tablet_pad */
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->type = WLR_INPUT_DEVICE_TABLET_PAD;
 	dev->name = "test-pad";
 	wl_signal_init(&dev->events.destroy);
@@ -1335,7 +1335,7 @@ test_pad_button(void)
 	wl_signal_init(&pad.events.strip);
 	wl_signal_init(&pad.events.attach_tablet);
 
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->name = "pad";
 	wl_signal_init(&dev->events.destroy);
 
@@ -1384,7 +1384,7 @@ test_pad_ring(void)
 	wl_signal_init(&pad.events.strip);
 	wl_signal_init(&pad.events.attach_tablet);
 
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->name = "pad";
 	wl_signal_init(&dev->events.destroy);
 
@@ -1434,7 +1434,7 @@ test_pad_strip(void)
 	wl_signal_init(&pad.events.strip);
 	wl_signal_init(&pad.events.attach_tablet);
 
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->name = "pad";
 	wl_signal_init(&dev->events.destroy);
 
@@ -1522,7 +1522,7 @@ test_pad_destroy_cleanup(void)
 	wl_signal_init(&pad.events.strip);
 	wl_signal_init(&pad.events.attach_tablet);
 
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->name = "pad";
 	wl_signal_init(&dev->events.destroy);
 

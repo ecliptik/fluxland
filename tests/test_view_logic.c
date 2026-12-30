@@ -93,8 +93,6 @@ struct wlr_surface;
 struct wm_server;
 static struct wlr_surface *wm_layer_shell_exclusive_surface(struct wm_server *s)
 	{ (void)s; return NULL; }
-static void wm_layer_shell_focus_on_click(struct wm_server *s,
-	struct wlr_surface *surface) { (void)s; (void)surface; }
 #define WM_MENU_H
 #define WM_SLIT_H
 #define WM_UTIL_H
@@ -191,7 +189,7 @@ wl_event_loop_add_timer(struct wl_event_loop *loop, int (*fn)(void *),
 	(void)loop;
 	g_timer_fn = fn;
 	g_timer_data = data;
-	return (struct wl_event_source *)&g_timer_fn;
+	return (void *)&g_timer_fn;
 }
 static inline int
 wl_event_source_remove(struct wl_event_source *source)
@@ -1109,13 +1107,6 @@ wlr_xdg_toplevel_set_size(struct wlr_xdg_toplevel *tl, int w, int h)
 /* Configurable return for wlr_xdg_toplevel_try_from_wlr_surface */
 static struct wlr_xdg_toplevel *g_try_from_surface_return = NULL;
 
-static struct wlr_xdg_toplevel *
-wlr_xdg_toplevel_try_from_wlr_surface(struct wlr_surface *surface)
-{
-	(void)surface;
-	return g_try_from_surface_return;
-}
-
 static void
 wlr_xdg_toplevel_set_maximized(struct wlr_xdg_toplevel *tl, bool max)
 {
@@ -1230,8 +1221,6 @@ wm_decoration_create(struct wm_view *view, struct wm_style *style)
 }
 
 static void wm_decoration_destroy(struct wm_decoration *d) { (void)d; }
-static void wm_decoration_update(struct wm_decoration *d,
-	struct wm_style *s) { (void)d; (void)s; }
 static void wm_decoration_update_title(struct wm_decoration *d,
 	struct wm_style *s) { (void)d; (void)s; }
 static void wm_decoration_refresh_geometry(struct wm_decoration *d,
@@ -4842,6 +4831,7 @@ test_focus_view_same_surface_noop(void)
 	int prev_count = g_focus_view_count;
 	wm_focus_view(&test_views[0], test_views[0].xdg_toplevel->base->surface);
 	/* Should have returned early */
+	assert(g_focus_view_count == prev_count);
 
 	wl_list_remove(&test_views[0].link);
 	printf("  PASS: focus_view_same_surface_noop\n");
@@ -6001,7 +5991,7 @@ test_activate_refused_marks_urgent(void)
 	 * allowed while the grant lasts, not before or after (a client, so
 	 * that the window has a pid: 4242, as the stub gives) */
 	static char client_resource;
-	test_xdg_surfaces[0].resource = (struct wl_resource *)&client_resource;
+	test_xdg_surfaces[0].resource = (void *)&client_resource;
 	test_server.focused_view = &test_views[1];
 	assert(!wm_view_request_activate(&test_views[0], false));
 	test_views[0].urgent = false;

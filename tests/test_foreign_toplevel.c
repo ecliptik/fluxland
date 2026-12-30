@@ -552,13 +552,6 @@ wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled)
 	g_last_scene_enabled = enabled;
 }
 
-static void
-wlr_seat_keyboard_notify_clear_focus(struct wlr_seat *seat)
-{
-	(void)seat;
-	g_seat_clear_focus_count++;
-}
-
 /* --- Stub compositor functions --- */
 
 static void

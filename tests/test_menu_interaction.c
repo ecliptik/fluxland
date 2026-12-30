@@ -55,6 +55,7 @@
 #define WM_SLIT_H
 
 /* Constants from drm_fourcc.h */
+#define DRM_FOURCC_H
 #define DRM_FORMAT_ARGB8888 0x34325241
 
 /* --- i18n stubs --- */
@@ -592,22 +593,6 @@ static void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer *sb,
 	g_menu_opacity = opacity;
 }
 
-static void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int w, int h)
-{
-	if (rect) { rect->width = w; rect->height = h; }
-}
-
-static void wlr_scene_rect_set_color(struct wlr_scene_rect *rect,
-	const float color[4])
-{
-	(void)rect; (void)color;
-}
-
-static void wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool en)
-{
-	if (node) node->enabled = en ? 1 : 0;
-}
-
 static void wlr_scene_node_set_position(struct wlr_scene_node *node,
 	int x, int y)
 {
@@ -619,21 +604,10 @@ static void wlr_scene_node_raise_to_top(struct wlr_scene_node *node)
 	(void)node;
 }
 
-static void wlr_scene_node_lower_to_bottom(struct wlr_scene_node *node)
-{
-	(void)node;
-}
-
 static void wlr_scene_node_destroy(struct wlr_scene_node *node)
 {
 	/* In tests we leak scene trees for simplicity */
 	(void)node;
-}
-
-static struct wlr_scene_tree *
-wlr_scene_tree_from_node(struct wlr_scene_node *node)
-{
-	return (struct wlr_scene_tree *)node;
 }
 
 static struct wlr_output g_stub_wlr_output_obj;
@@ -664,18 +638,6 @@ static void wlr_xdg_toplevel_send_close(struct wlr_xdg_toplevel *tl)
 static void wl_display_terminate(struct wl_display *disp)
 {
 	(void)disp;
-}
-
-static struct wl_client *
-wl_resource_get_client(struct wl_resource *res)
-{
-	(void)res;
-	return NULL;
-}
-
-static void wl_client_destroy(struct wl_client *client)
-{
-	(void)client;
 }
 
 /* --- Stub event loop timer --- */
@@ -783,13 +745,6 @@ static unsigned char *cairo_image_surface_get_data(cairo_surface_t *s)
 	return dummy_data;
 }
 
-static cairo_surface_t *
-cairo_image_surface_create_from_png(const char *path)
-{
-	(void)path;
-	return &g_stub_surface;
-}
-
 static cairo_t g_stub_cairo;
 
 static cairo_t *cairo_create(cairo_surface_t *s) { (void)s; return &g_stub_cairo; }
@@ -833,12 +788,9 @@ static void cairo_set_line_width(cairo_t *cr, double w) { (void)cr; (void)w; }
 static void cairo_move_to(cairo_t *cr, double x, double y) { (void)cr; (void)x; (void)y; }
 static void cairo_line_to(cairo_t *cr, double x, double y) { (void)cr; (void)x; (void)y; }
 static void cairo_close_path(cairo_t *cr) { (void)cr; }
-static void cairo_set_fill_rule(cairo_t *cr, int rule) { (void)cr; (void)rule; }
-static void cairo_new_sub_path(cairo_t *cr) { (void)cr; }
 static void cairo_save(cairo_t *cr) { (void)cr; }
 static void cairo_restore(cairo_t *cr) { (void)cr; }
 static void cairo_translate(cairo_t *cr, double x, double y) { (void)cr; (void)x; (void)y; }
-static void cairo_rotate(cairo_t *cr, double angle) { (void)cr; (void)angle; }
 static void cairo_scale(cairo_t *cr, double sx, double sy) { (void)cr; (void)sx; (void)sy; }
 
 #define CAIRO_FILL_RULE_EVEN_ODD 1
@@ -894,21 +846,6 @@ wm_measure_text_width(const char *text, const struct wm_font *font,
 	return text ? (int)strlen(text) * 7 : 0;
 }
 
-static cairo_surface_t *
-wm_render_button_glyph(enum wm_button_type type, bool toggled,
-	const struct wm_color *color, int w, int h)
-{
-	(void)type; (void)toggled; (void)color; (void)w; (void)h;
-	return NULL;
-}
-
-static void
-wm_render_rounded_rect_path(cairo_t *cr, double x, double y,
-	double w, double h, double r, uint8_t corners)
-{
-	(void)cr; (void)x; (void)y; (void)w; (void)h; (void)r; (void)corners;
-}
-
 /* --- Stub cross-module functions --- */
 
 static char g_last_event[1024];
@@ -936,39 +873,13 @@ static void style_load(struct wm_style *style, const char *path)
 	(void)style; (void)path;
 }
 
-static void wm_view_set_sticky(struct wm_view *view, bool sticky)
-{
-	if (view) view->sticky = sticky;
-}
-
-static void wm_view_raise(struct wm_view *view) { (void)view; }
 static struct wm_view *g_presented;
 static void wm_view_present(struct wm_view *view) { g_presented = view; }
-
-static void wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
-{
-	(void)view; (void)surface;
-}
-
-static void wm_workspace_switch(struct wm_server *server, int idx)
-{
-	(void)server; (void)idx;
-}
 
 static struct wm_workspace *wm_workspace_get_active(struct wm_server *server)
 {
 	(void)server;
 	return NULL;
-}
-
-static void wm_foreign_toplevel_set_minimized(struct wm_view *view, bool min)
-{
-	(void)view; (void)min;
-}
-
-static void wm_rules_remember_window(struct wm_view *view, const char *path)
-{
-	(void)view; (void)path;
 }
 
 /* rules.h: Remember... one attribute at a time */
@@ -1084,12 +995,6 @@ enum wm_action {
 	WM_ACTION_LOWER,
 };
 
-static enum wm_action wm_action_from_name(const char *name)
-{
-	(void)name;
-	return WM_ACTION_NOP;
-}
-
 static bool wm_execute_action(struct wm_server *server,
 	enum wm_action action, const char *argument)
 {
@@ -1112,11 +1017,6 @@ static bool wm_execute_action_on(struct wm_server *server,
 	stub_action_target = view;
 	stub_action_on_count++;
 	return true;
-}
-
-static void wm_server_reconfigure(struct wm_server *server)
-{
-	(void)server;
 }
 
 /* command.h stand-in: menu [command] items */
@@ -1157,12 +1057,6 @@ static void wm_slit_relayout(struct wm_slit *slit)
 static void wm_toolbar_relayout(struct wm_toolbar *toolbar)
 {
 	(void)toolbar;
-}
-
-static void wm_decoration_update(struct wm_decoration *deco,
-	struct wm_style *style)
-{
-	(void)deco; (void)style;
 }
 
 /* --- Perf stubs (menu_render.c includes perf.h) --- */
@@ -2400,7 +2294,7 @@ test_click_semantics(void)
 
 	/* Close with Control held: run, the menu stays */
 	static int seat_dummy;
-	test_server.seat = (struct wlr_seat *)&seat_dummy;
+	test_server.seat = (void *)&seat_dummy;
 	g_kb_mods = WLR_MODIFIER_CTRL;
 	click_for(menu, x, y1, BTN_LEFT);
 	assert(stub_action_on == WM_ACTION_CLOSE && menu->visible);
@@ -2468,7 +2362,7 @@ test_ctrl_click_destroys_menu(void)
 	double y = menu->y + menu->items_y + menu->item_height / 2.0;
 
 	static int seat_dummy;
-	test_server.seat = (struct wlr_seat *)&seat_dummy;
+	test_server.seat = (void *)&seat_dummy;
 	g_kb_mods = WLR_MODIFIER_CTRL;
 	doomed_menu = menu;
 	stub_command_hook = destroy_doomed_menu;
@@ -4105,7 +3999,7 @@ test_parse_stylesdir_tag(void)
 	snprintf(cmd, sizeof(cmd),
 		"rm -rf %s && mkdir -p %s && touch %s/dark %s/light",
 		tmpdir, tmpdir, tmpdir, tmpdir);
-	system(cmd);
+	assert(system(cmd) == 0);
 
 	const char *tmpfile = "/tmp/fluxland_test_menu_stylesdir.txt";
 	FILE *fp = fopen(tmpfile, "w");
@@ -4127,7 +4021,7 @@ test_parse_stylesdir_tag(void)
 	assert(count == 2);
 
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", tmpdir);
-	system(cmd);
+	assert(system(cmd) == 0);
 	wm_menu_destroy(menu);
 	remove(tmpfile);
 	printf("  PASS: parse_stylesdir_tag\n");
@@ -5149,7 +5043,7 @@ test_key_escape_root(void)
 	printf("  PASS: key_escape_root\n");
 }
 
-/* --- Escape from submenu (goes back to parent) --- */
+/* --- Escape from submenu (closes them all, as in Fluxbox) --- */
 
 static void
 test_key_escape_submenu(void)
@@ -5165,11 +5059,11 @@ test_key_escape_submenu(void)
 	struct wm_menu_item *sub_item = menu_get_item(menu, 1);
 	assert(sub_item->submenu->visible == true);
 
-	/* Escape in the submenu should close only the submenu */
+	/* Escape in the submenu closes its parent too */
 	bool consumed = wm_menu_handle_key_for(menu, XKB_KEY_Escape);
 	assert(consumed == true);
 	assert(sub_item->submenu->visible == false);
-	assert(menu->visible == true); /* Parent should stay visible */
+	assert(menu->visible == false);
 
 	wm_menu_destroy(menu);
 	printf("  PASS: key_escape_submenu\n");
@@ -5216,7 +5110,7 @@ test_menu_layout_submenu_arrow_width(void)
 	menu_compute_layout(menu, &test_style);
 	assert(menu->item_count == 3);
 	/* The widest label, the bullet's room on both sides */
-	assert(menu->width == 2 * 20 + 10 * 7 + 2 * 1);
+	assert(menu->width == 2 * 20 + 13 * 7 + 2 * 1);
 
 	wm_menu_destroy(menu);
 	printf("  PASS: menu_layout_submenu_arrow_width\n");
@@ -5260,7 +5154,7 @@ test_parse_stylesdir_brace(void)
 	snprintf(cmd, sizeof(cmd),
 		"rm -rf %s && mkdir -p %s && touch %s/minimal",
 		tmpdir, tmpdir, tmpdir);
-	system(cmd);
+	assert(system(cmd) == 0);
 
 	const char *tmpfile = "/tmp/fluxland_test_menu_stylesdir_brace.txt";
 	FILE *fp = fopen(tmpfile, "w");
@@ -5282,7 +5176,7 @@ test_parse_stylesdir_brace(void)
 	assert(count == 1);
 
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", tmpdir);
-	system(cmd);
+	assert(system(cmd) == 0);
 	wm_menu_destroy(menu);
 	remove(tmpfile);
 	printf("  PASS: parse_stylesdir_brace\n");
@@ -5301,8 +5195,8 @@ test_parse_simple_tags_default_labels(void)
 	FILE *fp = fopen(tmpfile, "w");
 	assert(fp != NULL);
 	fprintf(fp, "[begin] (Root)\n");
-	fprintf(fp, "[config]\n");       /* No label => default "config" */
-	fprintf(fp, "[exit]\n");         /* No label => default "exit" */
+	fprintf(fp, "[config]\n");       /* No label => default "Configuration" */
+	fprintf(fp, "[exit]\n");         /* No label => default "Exit" */
 	fprintf(fp, "[restart]\n");      /* No label => default "Restart" */
 	fprintf(fp, "[end]\n");
 	fclose(fp);
@@ -5313,11 +5207,11 @@ test_parse_simple_tags_default_labels(void)
 	struct wm_menu_item *item;
 	item = menu_get_item(menu, 0);
 	assert(item->type == WM_MENU_CONFIG);
-	assert(strcmp(item->label, "config") == 0);
+	assert(strcmp(item->label, "Configuration") == 0);
 
 	item = menu_get_item(menu, 1);
 	assert(item->type == WM_MENU_EXIT);
-	assert(strcmp(item->label, "exit") == 0);
+	assert(strcmp(item->label, "Exit") == 0);
 
 	item = menu_get_item(menu, 2);
 	assert(item->type == WM_MENU_RESTART);
@@ -6636,6 +6530,76 @@ main(void)
 	test_show_client_menu_null_server();
 	test_search_timer_cb_reset();
 	test_button_on_title_area();
+
+	/* The same from other sides: windows' menus, submenus, null arguments,
+	 * drawing */
+	test_show_window_menu();
+	test_show_window_menu_no_menu();
+	test_show_window_menu_custom_file();
+	test_show_window_list_menu();
+	test_show_workspace_switching_menu();
+	test_hide_all_dynamic_menus();
+	test_handle_key_dispatches_to_window_list();
+	test_handle_key_dispatches_to_window_menu();
+	test_handle_button_dispatches_to_window_list();
+	test_handle_button_dispatches_to_window_menu();
+	test_handle_motion_dispatches_to_window_list();
+	test_handle_motion_dispatches_to_window_menu();
+	test_key_l_enters_submenu();
+	test_key_h_leaves_submenu();
+	test_key_kp_enter_activates();
+	test_key_return_no_selection();
+	test_type_ahead_digit();
+	test_type_ahead_uppercase();
+	test_type_ahead_space();
+	test_type_ahead_unknown_key();
+	test_menu_show_output_clamping();
+	test_submenu_position_flip_clamp();
+	test_submenu_delay_cb();
+	test_submenu_delay_cb_null();
+	test_motion_submenu_with_delay();
+	test_motion_submenu_immediate();
+	test_motion_closes_old_submenu();
+	test_create_window_list_with_states();
+	test_create_window_list_untitled();
+	test_key_escape_root();
+	test_key_escape_submenu();
+	test_pixel_buffer_end_access();
+	test_menu_layout_submenu_arrow_width();
+	test_menu_layout_icon_column();
+	test_parse_stylesdir_brace();
+	test_parse_simple_tags_default_labels();
+	test_handle_key_null_server();
+	test_handle_motion_null_server();
+	test_handle_button_null_server();
+	test_hide_all_null();
+	test_show_null_menu();
+	test_hide_null_menu();
+	test_menu_item_at_null();
+	test_find_deepest_visible_null();
+	test_button_click_nop_stays_open();
+	test_button_click_separator_stays_open();
+	test_show_window_list_null();
+	test_show_workspace_menu_null();
+	test_show_root_null();
+	test_show_window_null();
+	test_client_menu_iconified();
+	test_client_menu_untitled();
+	test_handle_key_no_visible();
+	test_handle_button_not_visible();
+	test_handle_motion_not_visible();
+	test_key_right_no_submenu();
+	test_key_left_at_root();
+	test_render_menu_title_justify();
+	test_render_menu_title_empty();
+	test_render_menu_items_selected();
+	test_render_menu_items_with_icon();
+	test_render_menu_items_nop();
+	test_render_menu_items_bullet_shapes();
+	test_render_menu_items_bullet_left();
+	test_maybe_convert_label_unknown();
+	test_type_ahead_buffer_full();
+	test_handle_key_priority_order();
 
 	printf("All menu interaction tests passed.\n");
 	return 0;

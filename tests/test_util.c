@@ -280,7 +280,7 @@ test_fopen_nofollow_regular_file(void)
 	FILE *f2 = fopen_nofollow(TEST_FILE, "r");
 	assert(f2 != NULL);
 	char buf[64] = {0};
-	fgets(buf, sizeof(buf), f2);
+	assert(fgets(buf, sizeof(buf), f2) != NULL);
 	assert(strstr(buf, "test content") != NULL);
 	fclose(f2);
 
@@ -335,7 +335,7 @@ test_fopen_nofollow_write(void)
 	FILE *f2 = fopen(TEST_FILE, "r");
 	assert(f2);
 	char buf[64] = {0};
-	fgets(buf, sizeof(buf), f2);
+	assert(fgets(buf, sizeof(buf), f2) != NULL);
 	assert(strstr(buf, "written via nofollow") != NULL);
 	fclose(f2);
 

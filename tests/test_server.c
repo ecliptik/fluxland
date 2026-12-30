@@ -677,15 +677,6 @@ static int g_wl_event_source_remove_count;
 /* --- wlr scene stubs --- */
 
 static void
-wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled)
-{
-	if (node) {
-		node->enabled = enabled ? 1 : 0;
-	}
-	g_scene_node_set_enabled_count++;
-}
-
-static void
 wlr_scene_node_destroy(struct wlr_scene_node *node)
 {
 	(void)node;
@@ -870,13 +861,6 @@ wlr_data_device_manager_create(struct wl_display *display)
 	(void)display;
 }
 
-static struct wlr_data_control_manager_v1 *
-wlr_data_control_manager_v1_create(struct wl_display *display)
-{
-	(void)display;
-	return NULL;
-}
-
 static bool g_scene_create_fail;
 
 static struct wlr_scene *
@@ -935,7 +919,7 @@ wlr_xcursor_manager_create(const char *name, uint32_t size)
 	(void)name; (void)size;
 	/* Return a non-NULL dummy */
 	static int dummy;
-	return (struct wlr_xcursor_manager *)&dummy;
+	return (void *)&dummy;
 }
 
 static void
@@ -960,7 +944,6 @@ wm_render_set_dpi(int dpi)
 	g_stub_dpi = dpi;
 	return changed;
 }
-static int wm_render_dpi(void) { return g_stub_dpi; }
 
 static void config_reload(struct wm_config *config)
 {
@@ -1098,7 +1081,7 @@ static struct wm_menu *wm_menu_load(struct wm_server *server, const char *path)
 	g_menu_load_count++;
 	/* Return a non-NULL dummy */
 	static int dummy_menu;
-	return (struct wm_menu *)&dummy_menu;
+	return (void *)&dummy_menu;
 }
 
 static struct wm_menu *wm_menu_create_window_menu(struct wm_server *server)
@@ -1106,7 +1089,7 @@ static struct wm_menu *wm_menu_create_window_menu(struct wm_server *server)
 	(void)server;
 	g_menu_create_window_menu_count++;
 	static int dummy_wm;
-	return (struct wm_menu *)&dummy_wm;
+	return (void *)&dummy_wm;
 }
 
 static void wm_rules_init(struct wm_rules *rules)
