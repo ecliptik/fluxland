@@ -11,7 +11,6 @@
  */
 
 #include <stdbool.h>
-#include <stdlib.h>
 
 #include "regex_guard.h"
 
@@ -25,6 +24,23 @@
 #define MAX_QUANTIFIERS 32
 #define MAX_REPEAT 32
 #define MAX_GROUP_DEPTH 16
+
+/*
+ * One bound of a {n,m}; -1 when there is none.  Backslashes are passed over,
+ * as glibc does: it reads "{\,9}" as {0,9}.
+ */
+static long
+read_bound(const char **str)
+{
+	const char *p = *str;
+	long n = -1;
+	for (; *p == '\\' || (*p >= '0' && *p <= '9'); p++) {
+		if (*p != '\\' && n <= MAX_REPEAT)
+			n = (n < 0 ? 0 : n * 10) + (*p - '0');
+	}
+	*str = p;
+	return n;
+}
 
 bool
 wm_regex_is_sane(const char *str)
@@ -65,16 +81,14 @@ wm_regex_is_sane(const char *str)
 			quant = true;
 			break;
 		case '{': {
-			char *end;
-			long lo = strtol(p + 1, &end, 10);
-			if (end == p + 1 && *end != ',')
+			const char *end = p + 1;
+			long lo = read_bound(&end);
+			if (lo < 0 && *end != ',')
 				break; /* literal '{' ({,m} is {0,m}) */
 			long hi = lo;
 			if (*end == ',') {
-				const char *h = end + 1;
-				hi = strtol(h, &end, 10);
-				if (end == h)
-					hi = lo; /* {n,} */
+				end++;
+				hi = read_bound(&end); /* or {n,} */
 			}
 			if (*end != '}')
 				break;

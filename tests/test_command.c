@@ -295,7 +295,8 @@ test_pattern_glob_fallback_and_errors(void)
 	 */
 	static const char *const bombs[] = {
 		"(}+++++++++)", "(title=(a{1000}){1000})",
-		"(title=a{,24622})", "(title=a**)",
+		"(title=a{,24622})", "(title=a{\\,24622})",
+		"(title=a{0,\\024622})", "(title=a**)",
 	};
 	for (size_t i = 0; i < sizeof(bombs) / sizeof(bombs[0]); i++) {
 		struct wm_client_pattern *b =

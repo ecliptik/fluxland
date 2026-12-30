@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The new title of a tab that is not the current one shows in the tabs at once
+- A window pattern such as `a{\,24622}` is refused as `a{,24622}` is, instead of
+  taking gigabytes of memory
 
 ## [2.2.0] - 2026-12-29
 
