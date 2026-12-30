@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Round corners and the focus border no longer take an image as large as the
   window, drawn again with each change of focus or title: only the corners are
   images. That was 8 MB for each window maximized at 1920x1080
+- A window's new title draws only the text of its titlebar and its entry in the
+  iconbar, not the whole frame and iconbar
+
+### Fixed
+- The new title of a tab that is not the current one shows in the tabs at once
 
 ## [2.2.0] - 2026-12-29
 

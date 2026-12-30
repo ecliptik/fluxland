@@ -193,6 +193,7 @@ struct _cairo_surface {
 	int width, height;
 	int stride;
 	unsigned char *data;
+	int refs;	/* besides the first */
 };
 
 static cairo_surface_t *
@@ -228,10 +229,18 @@ static unsigned char *cairo_image_surface_get_data(cairo_surface_t *s) {
 	return s ? s->data : NULL;
 }
 
+static cairo_surface_t *
+cairo_surface_reference(cairo_surface_t *surface)
+{
+	if (surface)
+		surface->refs++;
+	return surface;
+}
+
 static void
 cairo_surface_destroy(cairo_surface_t *surface)
 {
-	if (surface) {
+	if (surface && surface->refs-- == 0) {
 		free(surface->data);
 		free(surface);
 	}
@@ -3462,6 +3471,81 @@ test_iconbar_cache_sees_title_change(void)
 	printf("  PASS: iconbar_cache_sees_title_change\n");
 }
 
+/* One title that has changed is all there is to draw; anything else draws
+ * the whole iconbar */
+static void
+test_iconbar_retitled(void)
+{
+	reset_globals();
+	setup_test_server();
+
+	struct wm_workspace ws1 = {.name = "1", .index = 0};
+	wl_list_init(&ws1.link);
+	test_server.current_workspace = &ws1;
+
+	struct wm_view v[3];
+	for (int i = 0; i < 3; i++) {
+		v[i] = make_test_view(i, "before", &ws1, false);
+		wl_list_insert(test_server.views.prev, &v[i].link);
+	}
+
+	struct wlr_box boxes[3] = {0};
+	struct wm_toolbar_tool tool = {.width = 300, .height = 20};
+	struct wm_toolbar toolbar;
+	memset(&toolbar, 0, sizeof(toolbar));
+	toolbar.server = &test_server;
+	toolbar.iconbar_tool = &tool;
+	toolbar.cached_ws_name_max_width = -1;
+	toolbar.ib_cached_count = -1;
+	set_iconbar_list(&toolbar, "{static groups} (workspace)");
+
+	/* Never drawn */
+	collect_iconbar_entries(&toolbar);
+	assert(toolbar.ib_count == 3);
+	assert(iconbar_retitled(&toolbar) == -1);
+
+	toolbar.ib_surface = cairo_image_surface_create(0, 300, 20);
+	toolbar.ib_boxes = boxes;
+	iconbar_snapshot_cache(&toolbar);
+	assert(iconbar_retitled(&toolbar) == -1);	/* nothing new */
+
+	struct wm_view *second = toolbar.ib_entries[1].view;
+	second->title = "after";
+	assert(iconbar_retitled(&toolbar) == 1);
+	second->title = NULL;
+	assert(iconbar_retitled(&toolbar) == 1);
+
+	/* Another size than it was drawn in */
+	tool.width = 310;
+	assert(iconbar_retitled(&toolbar) == -1);
+	tool.width = 300;
+	assert(iconbar_retitled(&toolbar) == 1);
+
+	/* Two titles, or a title and the focus */
+	toolbar.ib_entries[2].view->title = "after";
+	assert(iconbar_retitled(&toolbar) == -1);
+	toolbar.ib_entries[2].view->title = "before";
+	toolbar.ib_entries[0].focused = !toolbar.ib_entries[0].focused;
+	assert(iconbar_retitled(&toolbar) == -1);
+	toolbar.ib_entries[0].focused = !toolbar.ib_entries[0].focused;
+
+	/* A window less */
+	wl_list_remove(&v[2].link);
+	collect_iconbar_entries(&toolbar);
+	assert(toolbar.ib_count == 2);
+	assert(iconbar_retitled(&toolbar) == -1);
+
+	wl_list_remove(&v[0].link);
+	wl_list_remove(&v[1].link);
+	cairo_surface_destroy(toolbar.ib_surface);
+	for (int i = 0; i < WM_TOOLBAR_ICONBAR_MAX; i++)
+		free(toolbar.ib_cached_titles[i]);
+	free(toolbar.ib_cached_titles);
+	free(toolbar.ib_cached_entries);
+	free(toolbar.ib_entries);
+	printf("  PASS: iconbar_retitled\n");
+}
+
 int
 main(void)
 {
@@ -3533,6 +3617,7 @@ main(void)
 	/* additional coverage */
 	test_collect_iconbar_workspace_icons_mode();
 	test_iconbar_cache_sees_title_change();
+	test_iconbar_retitled();
 	test_compute_tool_layout_custom_clock_fmt();
 	test_compute_tool_layout_bevel_borders();
 	test_button_press_release();

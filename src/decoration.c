@@ -1014,6 +1014,16 @@ render_borders(struct wm_decoration *deco, struct wm_style *style,
 		g->handle ? g->cw : 0, bw);
 }
 
+/* The titlebar's text, or its tabs */
+static void
+render_title_label(struct wm_decoration *deco, struct wm_style *style,
+	const struct frame_geom *g)
+{
+	cut_at(deco, style, g, g->title_x + g->label_x, g->title_y + g->bevel);
+	set_buffer(deco->label_buf, render_label(deco, style, g), g->label_x,
+		g->bevel);
+}
+
 static void
 render_titlebar(struct wm_decoration *deco, struct wm_style *style,
 	const struct frame_geom *g)
@@ -1059,9 +1069,7 @@ render_titlebar(struct wm_decoration *deco, struct wm_style *style,
 		}
 	}
 
-	cut_at(deco, style, g, g->title_x + g->label_x, g->title_y + g->bevel);
-	set_buffer(deco->label_buf, render_label(deco, style, g), g->label_x,
-		g->bevel);
+	render_title_label(deco, style, g);
 }
 
 static void
@@ -1170,6 +1178,19 @@ wm_decoration_update(struct wm_decoration *decoration,
 #ifdef WM_PERF_ENABLE
 	WM_PERF_END(decor, &perf_decoration_update);
 #endif
+}
+
+void
+wm_decoration_update_title(struct wm_decoration *decoration,
+	struct wm_style *style)
+{
+	if (!decoration || !style)
+		return;
+	struct frame_geom g;
+	frame_geometry(decoration, style, &g);
+	if (g.titlebar && g.th > 0)
+		render_title_label(decoration, style, &g);
+	render_decoration_ext_tabs(decoration, style, &g);
 }
 
 void

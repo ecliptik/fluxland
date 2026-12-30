@@ -155,10 +155,15 @@ struct wm_decoration *wm_decoration_create(struct wm_view *view,
 void wm_decoration_destroy(struct wm_decoration *decoration);
 
 /*
- * Full re-render of decorations (on style change, focus change, title change).
+ * Full re-render of decorations (on style change, focus change).
  * Uses the given style for rendering.
  */
 void wm_decoration_update(struct wm_decoration *decoration,
+	struct wm_style *style);
+
+/* Only the text of the titlebar and the tabs: a title has changed, and the
+ * rest of the frame is as it was (some programs change it all the time) */
+void wm_decoration_update_title(struct wm_decoration *decoration,
 	struct wm_style *style);
 
 /* Switch focused/unfocused textures */

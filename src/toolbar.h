@@ -138,6 +138,8 @@ struct wm_toolbar {
 	struct wm_iconbar_entry *ib_cached_entries;
 	char **ib_cached_titles; /* copies: a view's title is freed on change */
 	int ib_cached_count;
+	/* The iconbar as last drawn, to draw one entry again in it */
+	void *ib_surface;	/* cairo_surface_t */
 
 	/* Clock timer */
 	struct wl_event_source *clock_timer;

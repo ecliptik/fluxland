@@ -892,10 +892,14 @@ wm_view_set_title(struct wm_view *view, const char *title)
 	free(view->title);
 	view->title = title ? strdup(title) : NULL;
 
-	/* Re-render decoration to update title text */
-	if (view->decoration && view->server->style) {
-		wm_decoration_update(view->decoration, view->server->style);
-	}
+	/* The frame that shows it: of a tab, the current tab's (its own is
+	 * drawn when it becomes that) */
+	struct wm_view *shown = view->tab_group &&
+		view->tab_group->active_view ?
+		view->tab_group->active_view : view;
+	if (shown->decoration && view->server->style)
+		wm_decoration_update_title(shown->decoration,
+			view->server->style);
 
 	/* Update foreign toplevel handle */
 	wm_foreign_toplevel_update_title(view);

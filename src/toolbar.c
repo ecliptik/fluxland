@@ -679,16 +679,12 @@ draw_text(cairo_t *cr, const char *text, const struct wm_font *font,
 	cairo_surface_destroy(ts);
 }
 
-/* A tool's frame drawn into the surface of what shows of it */
-static cairo_t *
-begin_tool(const struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool,
-	cairo_surface_t **surface, const struct wm_texture *tex,
+/* A tool's frame, and where its contents go */
+static void
+draw_tool_frame(cairo_t *cr, const struct wm_toolbar *toolbar,
+	const struct wm_toolbar_tool *tool, const struct wm_texture *tex,
 	const struct wm_tool_style *ts, int *cx, int *cy, int *cw, int *ch)
 {
-	*surface = new_surface(tool->width, tool->height);
-	if (!*surface)
-		return NULL;
-	cairo_t *cr = cairo_create(*surface);
 	/* Its part of the toolbar's texture first (bg_buf leaves it out) */
 	if (toolbar->bg_surface) {
 		cairo_set_source_surface(cr, toolbar->bg_surface, -tool->x,
@@ -701,6 +697,19 @@ begin_tool(const struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool,
 	*cy = tool->frame_y + tool->border;
 	*cw = tool->frame_width - 2 * tool->border;
 	*ch = tool->frame_height - 2 * tool->border;
+}
+
+/* A tool's frame drawn into the surface of what shows of it */
+static cairo_t *
+begin_tool(const struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool,
+	cairo_surface_t **surface, const struct wm_texture *tex,
+	const struct wm_tool_style *ts, int *cx, int *cy, int *cw, int *ch)
+{
+	*surface = new_surface(tool->width, tool->height);
+	if (!*surface)
+		return NULL;
+	cairo_t *cr = cairo_create(*surface);
+	draw_tool_frame(cr, toolbar, tool, tex, ts, cx, cy, cw, ch);
 	return cr;
 }
 
@@ -961,9 +970,13 @@ entry_title(struct wm_toolbar *toolbar, struct wm_iconbar_entry *entry,
  * places them, side by side with their borders shared and the outer
  * ones outside; Relative shares the width out, the other alignments
  * make them iconWidth wide.
+ *
+ * With only >= 0 just that entry is drawn again, in the picture of the
+ * last time: its title is all that has changed.
  */
 static struct wlr_buffer *
-render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
+render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool,
+	int only)
 {
 	struct wm_server *server = toolbar->server;
 	struct wm_style *style = server->style;
@@ -976,10 +989,31 @@ render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 	};
 	cairo_surface_t *surface;
 	int cx, cy, cw, ch;
-	cairo_t *cr = begin_tool(toolbar, tool, &surface, &style->toolbar_iconbar_empty,
-		&frame, &cx, &cy, &cw, &ch);
-	if (!cr)
-		return NULL;
+	cairo_t *cr;
+	if (only >= 0) {
+		surface = cairo_surface_reference(toolbar->ib_surface);
+		cr = cairo_create(surface);
+		/* Inside its border, which its neighbours share */
+		const struct wlr_box *box = &toolbar->ib_boxes[only];
+		cairo_rectangle(cr, box->x, tool->frame_y + tool->border,
+			box->width, tool->frame_height - 2 * tool->border);
+		cairo_clip(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		draw_tool_frame(cr, toolbar, tool,
+			&style->toolbar_iconbar_empty, &frame, &cx, &cy, &cw,
+			&ch);
+	} else {
+		cr = begin_tool(toolbar, tool, &surface,
+			&style->toolbar_iconbar_empty, &frame, &cx, &cy, &cw,
+			&ch);
+		if (!cr)
+			return NULL;
+		if (toolbar->ib_surface)
+			cairo_surface_destroy(toolbar->ib_surface);
+		toolbar->ib_surface = cairo_surface_reference(surface);
+	}
 
 	int count = toolbar->ib_count;
 	if (count == 0 || cw <= 0) {
@@ -994,7 +1028,7 @@ render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 			cairo_surface_destroy(surface);
 			return NULL;
 		}
-	} else {
+	} else if (only < 0) {
 		memset(toolbar->ib_boxes, 0, count * sizeof(struct wlr_box));
 	}
 
@@ -1034,6 +1068,17 @@ render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 			&style->toolbar_iconbar_unfocused;
 		int w = maxw + (i < extra ? 1 : 0);
 		int ex = cx + next_x + bw;	/* inside the entry's border */
+		next_x += w + bw;
+		/* (A wider border than the first's reaches into the next) */
+		int tb = ts->border_width;
+		if (only >= 0 && i != only &&
+		    (ex - tb >= toolbar->ib_boxes[only].x +
+				toolbar->ib_boxes[only].width ||
+		     ex + w + tb <= toolbar->ib_boxes[only].x)) {
+			entry->truncated =
+				toolbar->ib_cached_entries[i].truncated;
+			continue;
+		}
 		draw_box(cr, &ts->texture, ts->border_width, &ts->border_color,
 			ex - ts->border_width, cy - ts->border_width,
 			w + 2 * ts->border_width, ch + 2 * ts->border_width);
@@ -1067,7 +1112,6 @@ render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 			1.0f) > w - icon_w - pad;
 
 		toolbar->ib_boxes[i] = (struct wlr_box){ ex, 0, w, tool->height };
-		next_x += w + bw;
 	}
 	cairo_restore(cr);
 
@@ -1108,6 +1152,8 @@ render_clock(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 }
 
 /* --- Render a single tool --- */
+
+static void iconbar_snapshot_cache(struct wm_toolbar *toolbar);
 
 static void
 render_tool(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
@@ -1150,7 +1196,8 @@ render_tool(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 		buf = render_workspace_name_tool(toolbar, tool);
 		break;
 	case WM_TOOL_ICONBAR:
-		buf = render_iconbar(toolbar, tool);
+		buf = render_iconbar(toolbar, tool, -1);
+		iconbar_snapshot_cache(toolbar);
 		break;
 	case WM_TOOL_CLOCK:
 		toolbar->cached_clock[0] = '\0'; /* force redraw */
@@ -1483,6 +1530,8 @@ wm_toolbar_destroy(struct wm_toolbar *toolbar)
 	free_toolbar_tools(toolbar);
 
 	free(toolbar->ib_boxes);
+	if (toolbar->ib_surface)
+		cairo_surface_destroy(toolbar->ib_surface);
 	free(toolbar->ib_entries);
 	if (toolbar->bg_surface)
 		cairo_surface_destroy(toolbar->bg_surface);
@@ -1520,36 +1569,68 @@ wm_toolbar_update_focus(struct wm_toolbar *toolbar)
 		draw_focus_indicator(toolbar);
 }
 
+/* Entry i is as it was drawn, but for its title */
+static bool
+iconbar_entry_same(struct wm_toolbar *toolbar, int i)
+{
+	struct wm_iconbar_entry *cur = &toolbar->ib_entries[i];
+	struct wm_iconbar_entry *cached = &toolbar->ib_cached_entries[i];
+	return cur->view == cached->view && cur->focused == cached->focused &&
+		cur->iconified == cached->iconified &&
+		cur->icon == cached->icon;
+}
+
+/* Against the title as it was drawn (the view's own string is replaced when
+ * the title changes) */
+static bool
+iconbar_title_same(struct wm_toolbar *toolbar, int i)
+{
+	struct wm_view *view = toolbar->ib_entries[i].view;
+	const char *title = view ? view->title : NULL;
+	const char *cached = toolbar->ib_cached_titles ?
+		toolbar->ib_cached_titles[i] : NULL;
+	return title && cached ? strcmp(title, cached) == 0 : title == cached;
+}
+
 /* Check if iconbar entries match the cached state */
 static bool
 iconbar_entries_match_cache(struct wm_toolbar *toolbar)
 {
-	if (toolbar->ib_cached_count < 0) {
+	if (toolbar->ib_cached_count < 0 ||
+	    toolbar->ib_count != toolbar->ib_cached_count)
 		return false;
-	}
-	if (toolbar->ib_count != toolbar->ib_cached_count) {
-		return false;
-	}
 	for (int i = 0; i < toolbar->ib_count; i++) {
-		struct wm_iconbar_entry *cur = &toolbar->ib_entries[i];
-		struct wm_iconbar_entry *cached = &toolbar->ib_cached_entries[i];
-		if (cur->view != cached->view ||
-		    cur->focused != cached->focused ||
-		    cur->iconified != cached->iconified ||
-		    cur->icon != cached->icon) {
+		if (!iconbar_entry_same(toolbar, i) ||
+		    !iconbar_title_same(toolbar, i))
 			return false;
-		}
-		/* Against the title as it was drawn (the view's own string
-		 * is replaced when the title changes) */
-		const char *cur_title = cur->view ? cur->view->title : NULL;
-		const char *cached_title = toolbar->ib_cached_titles ?
-			toolbar->ib_cached_titles[i] : NULL;
-		if (!cur_title != !cached_title ||
-		    (cur_title && strcmp(cur_title, cached_title) != 0)) {
-			return false;
-		}
 	}
 	return true;
+}
+
+/* The one entry whose title is all that has changed since the iconbar was
+ * drawn; -1 if there is more to draw than that */
+static int
+iconbar_retitled(struct wm_toolbar *toolbar)
+{
+	struct wm_toolbar_tool *tool = toolbar->iconbar_tool;
+	if (!toolbar->ib_surface || !toolbar->ib_boxes ||
+	    toolbar->ib_count != toolbar->ib_cached_count ||
+	    cairo_image_surface_get_width(toolbar->ib_surface) !=
+			tool->width ||
+	    cairo_image_surface_get_height(toolbar->ib_surface) !=
+			tool->height)
+		return -1;
+	int found = -1;
+	for (int i = 0; i < toolbar->ib_count; i++) {
+		if (!iconbar_entry_same(toolbar, i))
+			return -1;
+		if (iconbar_title_same(toolbar, i))
+			continue;
+		if (found >= 0)
+			return -1;
+		found = i;
+	}
+	return found;
 }
 
 /* Snapshot current entries into the cache */
@@ -1608,7 +1689,7 @@ wm_toolbar_update_iconbar(struct wm_toolbar *toolbar)
 		}
 
 		struct wlr_buffer *ib_buf = render_iconbar(toolbar,
-			toolbar->iconbar_tool);
+			toolbar->iconbar_tool, iconbar_retitled(toolbar));
 		wlr_scene_buffer_set_buffer(toolbar->iconbar_tool->buf,
 			ib_buf);
 		if (ib_buf) {

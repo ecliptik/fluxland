@@ -2119,6 +2119,8 @@ test_decoration_update_null_style(void)
 
 	/* Should not crash */
 	wm_decoration_update(deco, NULL);
+	wm_decoration_update_title(NULL, &test_style);
+	wm_decoration_update_title(deco, NULL);
 
 	wm_decoration_destroy(deco);
 	printf("  PASS: decoration_update_null_style\n");
