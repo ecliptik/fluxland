@@ -1,7 +1,7 @@
 project(
   'fluxland',
   'c',
-  version: '2.2.1',
+  version: '2.2.2',
   license: 'MIT',
   meson_version: '>=1.3.0',
   default_options: [
