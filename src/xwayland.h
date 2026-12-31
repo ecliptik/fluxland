@@ -42,6 +42,7 @@ struct wm_xwayland_atoms {
 	xcb_atom_t net_wm_window_type_dock;
 	xcb_atom_t net_wm_window_type_desktop;
 	xcb_atom_t motif_wm_hints;
+	xcb_atom_t net_frame_extents;
 };
 
 /* Classification of an X11 window for compositor management */

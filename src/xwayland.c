@@ -58,6 +58,10 @@ struct wm_xwayland_view {
 	struct wm_xshape *shape;	/* its X Shape, which clips the surface */
 	struct wlr_scene_tree *surface_tree; /* while associated */
 
+	/* _NET_FRAME_EXTENTS as last set: left, right, top, bottom */
+	uint32_t extents[4];
+	bool extents_told;
+
 	struct wl_listener destroy;
 	struct wl_listener associate;
 	struct wl_listener dissociate;
@@ -154,6 +158,7 @@ resolve_atoms(xcb_connection_t *conn, struct wm_xwayland_atoms *atoms)
 	atoms->net_wm_window_type_dnd =
 		resolve_atom(conn, "_NET_WM_WINDOW_TYPE_DND");
 	atoms->motif_wm_hints = resolve_atom(conn, "_MOTIF_WM_HINTS");
+	atoms->net_frame_extents = resolve_atom(conn, "_NET_FRAME_EXTENTS");
 	atoms->net_wm_window_type_dock =
 		resolve_atom(conn, "_NET_WM_WINDOW_TYPE_DOCK");
 	atoms->net_wm_window_type_desktop =
@@ -268,9 +273,90 @@ clamp_size(int v)
 	return (uint16_t)v;
 }
 
+/*
+ * The frame's size (_NET_FRAME_EXTENTS): with it a program finds where its
+ * frame is, which is the position it remembers and asks for the next time.
+ */
+static void
+tell_frame_extents(struct wm_view *view)
+{
+	struct wm_xwayland_view *xview = xview_from_view(view);
+	xcb_atom_t atom = view->server->xwayland_atoms.net_frame_extents;
+	xcb_connection_t *conn = view->server->xwayland ?
+		wlr_xwayland_get_xwm_connection(view->server->xwayland) : NULL;
+	if (!conn || atom == XCB_ATOM_NONE)
+		return;
+	int top, bottom, left, right;
+	wm_view_frame_extents(view, &top, &bottom, &left, &right);
+	const uint32_t extents[4] = { (uint32_t)left, (uint32_t)right,
+		(uint32_t)top, (uint32_t)bottom };
+	if (xview->extents_told &&
+	    memcmp(extents, xview->extents, sizeof(extents)) == 0)
+		return;
+	memcpy(xview->extents, extents, sizeof(extents));
+	xview->extents_told = true;
+	xcb_change_property(conn, XCB_PROP_MODE_REPLACE,
+		view->xsurface->window_id, atom, XCB_ATOM_CARDINAL, 32, 4,
+		extents);
+	xcb_flush(conn);
+}
+
+/*
+ * From the position a program asks for to its frame's: the point of the
+ * window that its gravity names is that point of the frame (ICCCM 4.1.2.3;
+ * Fluxbox's gravityTranslate).
+ */
+static void
+gravity_offset(struct wm_view *view, int *dx, int *dy)
+{
+	const xcb_size_hints_t *hints = view->xsurface->size_hints;
+	uint32_t gravity = hints &&
+		(hints->flags & XCB_ICCCM_SIZE_HINT_P_WIN_GRAVITY) ?
+		hints->win_gravity : XCB_GRAVITY_NORTH_WEST;
+	int top, bottom, left, right;
+	wm_view_frame_extents(view, &top, &bottom, &left, &right);
+
+	*dx = *dy = 0;
+	switch (gravity) {
+	case XCB_GRAVITY_NORTH:
+	case XCB_GRAVITY_CENTER:
+	case XCB_GRAVITY_SOUTH:
+		*dx = -(left + right) / 2;
+		break;
+	case XCB_GRAVITY_NORTH_EAST:
+	case XCB_GRAVITY_EAST:
+	case XCB_GRAVITY_SOUTH_EAST:
+		*dx = -(left + right);
+		break;
+	case XCB_GRAVITY_STATIC:
+		*dx = -left;
+		break;
+	default:
+		break;
+	}
+	switch (gravity) {
+	case XCB_GRAVITY_WEST:
+	case XCB_GRAVITY_CENTER:
+	case XCB_GRAVITY_EAST:
+		*dy = -(top + bottom) / 2;
+		break;
+	case XCB_GRAVITY_SOUTH_WEST:
+	case XCB_GRAVITY_SOUTH:
+	case XCB_GRAVITY_SOUTH_EAST:
+		*dy = -(top + bottom);
+		break;
+	case XCB_GRAVITY_STATIC:
+		*dy = -top;
+		break;
+	default:
+		break;
+	}
+}
+
 static void
 xw_set_size(struct wm_view *view, int width, int height)
 {
+	tell_frame_extents(view);
 	struct wlr_xwayland_surface *xs = view->xsurface;
 	int x, y;
 	content_position(view, &x, &y);
@@ -287,6 +373,7 @@ static void
 xw_moved(struct wm_view *view)
 {
 	struct wlr_xwayland_surface *xs = view->xsurface;
+	tell_frame_extents(view);
 	int x, y;
 	content_position(view, &x, &y);
 	if (x != xs->x || y != xs->y)
@@ -630,20 +717,28 @@ handle_map(struct wl_listener *listener, void *data)
 	 * Keep a client-chosen position (USPosition/PPosition, e.g.
 	 * restored geometry); otherwise placement decides.
 	 */
-	view->x = 0;
-	view->y = 0;
-	if (xs->size_hints && (xs->size_hints->flags &
-	    (XCB_ICCCM_SIZE_HINT_US_POSITION |
-	     XCB_ICCCM_SIZE_HINT_P_POSITION))) {
-		view->x = xs->x;
-		view->y = xs->y;
-	}
+	bool placed = xs->size_hints && (xs->size_hints->flags &
+		(XCB_ICCCM_SIZE_HINT_US_POSITION |
+		 XCB_ICCCM_SIZE_HINT_P_POSITION));
+	int asked_x = placed ? xs->x : 0;
+	int asked_y = placed ? xs->y : 0;
+	view->x = asked_x;
+	view->y = asked_y;
 
 	xview->commit.notify = handle_commit;
 	wl_signal_add(&xs->surface->events.commit, &xview->commit);
 
 	wm_view_map_common(view, xs->maximized_vert && xs->maximized_horz,
 		xs->fullscreen);
+
+	/* Now that its frame is known, by its gravity (unless something
+	 * else has placed it) */
+	int dx, dy;
+	gravity_offset(view, &dx, &dy);
+	if ((dx || dy) && (asked_x || asked_y) && !view->rule_placed &&
+	    !view->tab_group && view->x == asked_x && view->y == asked_y &&
+	    !view->maximized && !view->fullscreen)
+		wm_view_move(view, asked_x + dx, asked_y + dy);
 
 	/* The frame moved the client area; tell the client where */
 	xw_moved(view);
@@ -816,15 +911,17 @@ handle_request_configure(struct wl_listener *listener, void *data)
 		height = xs->height;
 	}
 
-	/* ICCCM ConfigureRequest: honour size, and moves (frame follows) */
+	/* ICCCM ConfigureRequest: honour size, and moves (of the frame, by
+	 * the window's gravity) */
+	if (mask & (XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y)) {
+		int dx, dy;
+		gravity_offset(view, &dx, &dy);
+		wm_view_move(view,
+			(mask & XCB_CONFIG_WINDOW_X) ? event->x + dx : view->x,
+			(mask & XCB_CONFIG_WINDOW_Y) ? event->y + dy : view->y);
+	}
 	int cx, cy;
 	content_position(view, &cx, &cy);
-	if (mask & (XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y)) {
-		int nx = (mask & XCB_CONFIG_WINDOW_X) ? event->x : cx;
-		int ny = (mask & XCB_CONFIG_WINDOW_Y) ? event->y : cy;
-		wm_view_move(view, view->x + (nx - cx), view->y + (ny - cy));
-		content_position(view, &cx, &cy);
-	}
 	wlr_xwayland_surface_configure(xs, (int16_t)cx, (int16_t)cy,
 		clamp_size(width), clamp_size(height));
 }
@@ -1520,6 +1617,25 @@ wm_xwayland_apply_resources(struct wm_server *server)
 	wlr_log(WLR_INFO, "xwayland: X resources loaded from %s", path);
 }
 
+/*
+ * wlroots has listed what it does in _NET_SUPPORTED; _NET_FRAME_EXTENTS is
+ * ours.  Before anything else: the program that XWayland was started for may
+ * be reading the list already.
+ */
+static void
+list_frame_extents(xcb_connection_t *conn)
+{
+	xcb_atom_t supported = resolve_atom(conn, "_NET_SUPPORTED");
+	xcb_atom_t extents = resolve_atom(conn, "_NET_FRAME_EXTENTS");
+	if (supported == XCB_ATOM_NONE || extents == XCB_ATOM_NONE)
+		return;
+	xcb_screen_t *screen = xcb_setup_roots_iterator(
+		xcb_get_setup(conn)).data;
+	xcb_change_property(conn, XCB_PROP_MODE_APPEND, screen->root,
+		supported, XCB_ATOM_ATOM, 32, 1, &extents);
+	xcb_flush(conn);
+}
+
 static void
 handle_xwayland_ready(struct wl_listener *listener, void *data)
 {
@@ -1530,6 +1646,7 @@ handle_xwayland_ready(struct wl_listener *listener, void *data)
 	xcb_connection_t *conn =
 		wlr_xwayland_get_xwm_connection(server->xwayland);
 	if (conn) {
+		list_frame_extents(conn);
 		resolve_atoms(conn, &server->xwayland_atoms);
 		wlr_log(WLR_INFO, "%s", "xwayland: atoms resolved");
 	}

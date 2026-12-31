@@ -211,6 +211,17 @@ typedef struct xcb_connection_t xcb_connection_t;
 #define XCB_ICCCM_SIZE_HINT_P_RESIZE_INC (1 << 6)
 #define XCB_ICCCM_SIZE_HINT_P_ASPECT (1 << 7)
 #define XCB_ICCCM_SIZE_HINT_BASE_SIZE (1 << 8)
+#define XCB_ICCCM_SIZE_HINT_P_WIN_GRAVITY (1 << 9)
+#define XCB_GRAVITY_NORTH_WEST 1
+#define XCB_GRAVITY_NORTH 2
+#define XCB_GRAVITY_NORTH_EAST 3
+#define XCB_GRAVITY_WEST 4
+#define XCB_GRAVITY_CENTER 5
+#define XCB_GRAVITY_EAST 6
+#define XCB_GRAVITY_SOUTH_WEST 7
+#define XCB_GRAVITY_SOUTH 8
+#define XCB_GRAVITY_SOUTH_EAST 9
+#define XCB_GRAVITY_STATIC 10
 
 typedef struct { unsigned int sequence; } xcb_intern_atom_cookie_t;
 typedef struct { xcb_atom_t atom; } xcb_intern_atom_reply_t;
@@ -222,6 +233,7 @@ typedef struct {
 	int32_t width_inc, height_inc;
 	int32_t min_aspect_num, min_aspect_den, max_aspect_num, max_aspect_den;
 	int32_t base_width, base_height;
+	uint32_t win_gravity;
 } xcb_size_hints_t;
 
 static xcb_intern_atom_cookie_t
@@ -243,11 +255,18 @@ xcb_intern_atom_reply(xcb_connection_t *c, xcb_intern_atom_cookie_t k,
 /* X properties (SetXProp, @NAME patterns): one kept here */
 #define XCB_GET_PROPERTY_TYPE_ANY 0
 #define XCB_PROP_MODE_REPLACE 0
+#define XCB_PROP_MODE_APPEND 2
+#define XCB_ATOM_ATOM 4
 typedef struct { unsigned int sequence; } xcb_get_property_cookie_t;
 typedef struct { xcb_atom_t type; uint8_t format; char value[64];
 	int len; } xcb_get_property_reply_t;
 static char g_xprop_value[64];
 static int g_xprop_len = -1;
+/* _NET_FRAME_EXTENTS as last set: left, right, top, bottom */
+#define ATOM_FRAME_EXTENTS 120
+#define XCB_ATOM_CARDINAL 6
+static uint32_t g_extents[4];
+static int g_extents_count;
 static xcb_window_t g_xprop_window;
 static xcb_atom_t g_xprop_atom, g_xprop_type;
 static xcb_get_property_cookie_t
@@ -280,7 +299,13 @@ static void
 xcb_change_property(xcb_connection_t *c, uint8_t m, xcb_window_t w,
 	xcb_atom_t p, xcb_atom_t t, uint8_t f, uint32_t len, const void *data)
 {
-	(void)c; (void)m; (void)f;
+	(void)c; (void)m;
+	if (p == ATOM_FRAME_EXTENTS) {
+		assert(t == XCB_ATOM_CARDINAL && f == 32 && len == 4);
+		memcpy(g_extents, data, sizeof(g_extents));
+		g_extents_count++;
+		return;
+	}
 	g_xprop_window = w;
 	g_xprop_atom = p;
 	g_xprop_type = t;
@@ -721,6 +746,7 @@ struct wm_view {
 	bool mapped, docked, urgent;
 	bool no_decoration, no_focus, focus_hidden, icon_hidden;
 	int deco_hint;
+	bool rule_placed;
 	bool motif_buttons_set;
 	uint32_t motif_decor;
 	enum wm_view_layer layer;
@@ -745,6 +771,7 @@ struct wm_xwayland_atoms {
 	xcb_atom_t net_wm_window_type_dock;
 	xcb_atom_t net_wm_window_type_desktop;
 	xcb_atom_t motif_wm_hints;
+	xcb_atom_t net_frame_extents;
 };
 
 enum wm_decor_preset {
@@ -855,6 +882,18 @@ wm_view_map_common(struct wm_view *view, bool want_max, bool want_full)
 	g_map_common_count++;
 	g_map_want_max = want_max;
 	g_map_want_full = want_full;
+}
+
+static int g_frame_top, g_frame_bottom, g_frame_left, g_frame_right;
+void
+wm_view_frame_extents(struct wm_view *view, int *top, int *bottom,
+	int *left, int *right)
+{
+	(void)view;
+	*top = g_frame_top;
+	*bottom = g_frame_bottom;
+	*left = g_frame_left;
+	*right = g_frame_right;
 }
 
 void
@@ -1109,6 +1148,7 @@ reset(void)
 	a->net_wm_window_type_notification = ATOM_NOTIFICATION;
 	a->net_wm_window_type_utility = ATOM_UTILITY;
 	a->net_wm_window_type_popup_menu = ATOM_POPUP_MENU;
+	a->net_frame_extents = ATOM_FRAME_EXTENTS;
 
 	g_tree_next = 0;
 	g_tree_destroy_count = 0;
@@ -1677,8 +1717,8 @@ test_configure_mapped(void)
 	assert(g_cfg_x == 101 && g_cfg_y == 69);
 	assert(g_cfg_w == 500 && g_cfg_h == 350);
 
-	/* Move request: the frame follows the client area */
-	emit_configure(&f, 301, 219, 500, 350,
+	/* Move request: where the frame's corner goes (NorthWest gravity) */
+	emit_configure(&f, 300, 200, 500, 350,
 		XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y);
 	assert(v->x == 300 && v->y == 200);
 	assert(g_cfg_x == 301 && g_cfg_y == 219);
@@ -1708,6 +1748,119 @@ test_configure_mapped(void)
 	fake_unmap(&f);
 	fake_destroy(&f);
 	printf("  PASS: configure_mapped\n");
+}
+
+/* --- The frame's size, and what a position is of --- */
+
+static void
+set_frame(int top, int bottom, int left, int right)
+{
+	g_frame_top = top;
+	g_frame_bottom = bottom;
+	g_frame_left = left;
+	g_frame_right = right;
+}
+
+static void
+test_frame_extents_told(void)
+{
+	reset();
+	struct fake_x11 f;
+	fake_init(&f, false);
+	fake_create(&f);
+	static xcb_connection_t *conn_token = (void *)&conn_token;
+	static struct wlr_xwayland fake_xwayland;
+	g_xwm_conn = conn_token;
+	test_server.xwayland = &fake_xwayland;
+	set_frame(22, 8, 1, 2);
+	g_extents_count = 0;
+	fake_map(&f);
+	assert(g_extents_count == 1);
+	assert(g_extents[0] == 1 && g_extents[1] == 2 &&
+		g_extents[2] == 22 && g_extents[3] == 8);
+
+	/* Only when it changes */
+	struct wm_view *v = view_of(&f);
+	wm_view_move(v, 40, 50);
+	assert(g_extents_count == 1);
+	set_frame(0, 0, 0, 0);
+	wm_view_move(v, 40, 50);
+	assert(g_extents_count == 2 && g_extents[2] == 0);
+	g_xwm_conn = NULL;
+
+	fake_unmap(&f);
+	fake_destroy(&f);
+	printf("  PASS: frame_extents_told\n");
+}
+
+/* ICCCM 4.1.2.3: which point of the frame stays where the program put it */
+static void
+test_position_gravity(void)
+{
+	static const struct { int gravity, x, y; } cases[] = {
+		{ -1, 300, 200 },	/* none said: NorthWest */
+		{ XCB_GRAVITY_NORTH_WEST, 300, 200 },
+		{ XCB_GRAVITY_NORTH, 298, 200 },
+		{ XCB_GRAVITY_NORTH_EAST, 296, 200 },
+		{ XCB_GRAVITY_WEST, 300, 185 },
+		{ XCB_GRAVITY_CENTER, 298, 185 },
+		{ XCB_GRAVITY_EAST, 296, 185 },
+		{ XCB_GRAVITY_SOUTH_WEST, 300, 170 },
+		{ XCB_GRAVITY_SOUTH, 298, 170 },
+		{ XCB_GRAVITY_SOUTH_EAST, 296, 170 },
+		{ XCB_GRAVITY_STATIC, 299, 178 },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		reset();
+		struct fake_x11 f;
+		fake_init(&f, false);
+		f.xs.x = 300;
+		f.xs.y = 200;
+		f.size_hints.flags = XCB_ICCCM_SIZE_HINT_P_POSITION;
+		if (cases[i].gravity >= 0) {
+			f.size_hints.flags |= XCB_ICCCM_SIZE_HINT_P_WIN_GRAVITY;
+			f.size_hints.win_gravity =
+				(uint32_t)cases[i].gravity;
+		}
+		f.xs.size_hints = &f.size_hints;
+		fake_create(&f);
+		set_frame(22, 8, 1, 3);
+		fake_map(&f);
+		struct wm_view *v = view_of(&f);
+		assert(v->x == cases[i].x && v->y == cases[i].y);
+
+		/* Open, the same; and one axis alone leaves the other */
+		wm_view_move(v, 5, 6);
+		emit_configure(&f, 300, 200, 400, 300,
+			XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y);
+		assert(v->x == cases[i].x && v->y == cases[i].y);
+		wm_view_move(v, 5, 6);
+		emit_configure(&f, 300, 200, 400, 300, XCB_CONFIG_WINDOW_X);
+		assert(v->x == cases[i].x && v->y == 6);
+
+		fake_unmap(&f);
+		fake_destroy(&f);
+	}
+
+	/* A position of the apps file is the frame's already */
+	reset();
+	struct fake_x11 f;
+	fake_init(&f, false);
+	f.xs.x = 300;
+	f.xs.y = 200;
+	f.size_hints.flags = XCB_ICCCM_SIZE_HINT_P_POSITION |
+		XCB_ICCCM_SIZE_HINT_P_WIN_GRAVITY;
+	f.size_hints.win_gravity = XCB_GRAVITY_STATIC;
+	f.xs.size_hints = &f.size_hints;
+	fake_create(&f);
+	set_frame(22, 8, 1, 3);
+	view_of(&f)->rule_placed = true;
+	fake_map(&f);
+	assert(view_of(&f)->x == 300 && view_of(&f)->y == 200);
+	fake_unmap(&f);
+	fake_destroy(&f);
+	set_frame(0, 0, 0, 0);
+	printf("  PASS: position_gravity\n");
 }
 
 /* --- Other requests --- */
@@ -2295,6 +2448,8 @@ main(void)
 	test_unmanaged_associate_after_commit_maps();
 	test_configure_before_map();
 	test_configure_mapped();
+	test_frame_extents_told();
+	test_position_gravity();
 	test_requests();
 	test_layer_and_taskbar_states();
 	test_activate_focus_stealing();

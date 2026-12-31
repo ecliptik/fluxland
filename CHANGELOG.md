@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- An X11 program that remembers where its window was opens it there: it moved
+  by the size of the frame each time. Programs are told that size
+  (`_NET_FRAME_EXTENTS`), and the position they ask for is the frame's, by the
+  window's gravity, as in Fluxbox
+
 ## [2.2.1] - 2026-12-30
 
 ### Changed
