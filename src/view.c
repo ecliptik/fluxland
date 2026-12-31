@@ -29,6 +29,7 @@
 #include "output.h"
 #include "placement.h"
 #include "rules.h"
+#include "pseudo_transparency.h"
 #include "server.h"
 #include "slit.h"
 #include "tabgroup.h"
@@ -274,6 +275,7 @@ wm_view_move(struct wm_view *view, int x, int y)
 	view->x = x;
 	view->y = y;
 	wlr_scene_node_set_position(&view->scene_tree->node, x, y);
+	wm_pseudo_update(view);
 	if (impl_of(view)->moved)
 		impl_of(view)->moved(view);
 	/* Its tabs share the frame */
@@ -325,10 +327,40 @@ wm_view_begin_interactive(struct wm_view *view,
 		return;
 	}
 
+	/* maxDisableMove, maxDisableResize: as Fluxbox, a maximized or
+	 * fullscreen window then can't be moved or resized by hand */
+	if ((view->maximized || view->fullscreen) && server->config &&
+	    ((mode == WM_CURSOR_MOVE && server->config->max_disable_move) ||
+	     (mode == WM_CURSOR_RESIZE &&
+	      server->config->max_disable_resize)))
+		return;
+
 	server->grabbed_view = view;
 	server->cursor_mode = mode;
 
+	/* A hand-made size is not maximized: kept as it is, from here
+	 * (Fluxbox's startResizing disables maximization) */
+	if (mode == WM_CURSOR_RESIZE)
+		wm_view_clear_maximized(view);
+
 	if (mode == WM_CURSOR_MOVE) {
+		struct wm_output *head = wm_output_for_view(view);
+		struct wlr_box head_box = { 0 };
+		if (head)
+			wm_output_layout_box(head, &head_box);
+		server->grab_head_x = head_box.x;
+		server->grab_head_y = head_box.y;
+		server->grab_pointer_x = server->cursor->x;
+		server->grab_pointer_y = server->cursor->y;
+		server->grab_pulled = false;
+		server->grab_start_plain = !view->maximized &&
+			!view->fullscreen && !view->maximized_vert &&
+			!view->maximized_horiz && !view->lhalf &&
+			!view->rhalf && !view->tile.active;
+		struct wlr_box start_geo;
+		wm_view_get_geometry(view, &start_geo);
+		server->grab_start = (struct wlr_box){ view->x, view->y,
+			start_geo.width, start_geo.height };
 		server->grab_x = server->cursor->x - view->x;
 		server->grab_y = server->cursor->y - view->y;
 		/* Reset grab_geobox so stale resize values don't affect move */
@@ -359,6 +391,7 @@ wm_view_begin_interactive(struct wm_view *view,
 
 		server->resize_edges = edges;
 	}
+	wm_cursor_show_grab(server);
 }
 
 /* --- Shared lifecycle (xdg-shell and XWayland) --- */
@@ -414,13 +447,13 @@ wm_view_init_common(struct wm_view *view, struct wm_server *server)
 	return true;
 }
 
-/* Position the client surface tree inside the decoration frame */
-static void
-offset_surface_tree(struct wm_view *view)
+void
+wm_view_place_content(struct wm_view *view)
 {
+	if (!view || !view->decoration)
+		return;
 	int top, bottom, left, right;
-	wm_decoration_get_extents(view->decoration,
-		&top, &bottom, &left, &right);
+	wm_view_frame_extents(view, &top, &bottom, &left, &right);
 
 	/*
 	 * The surface tree is the child of view->scene_tree that isn't
@@ -428,10 +461,15 @@ offset_surface_tree(struct wm_view *view)
 	 */
 	struct wlr_scene_node *child;
 	wl_list_for_each(child, &view->scene_tree->children, link) {
-		if (child != &view->decoration->tree->node) {
-			wlr_scene_node_set_position(child, left, top);
+		if (child == &view->decoration->tree->node)
+			continue;
+		if (child->x == left && child->y == top)
 			break;
-		}
+		wlr_scene_node_set_position(child, left, top);
+		/* An X11 window is told where on the screen it is */
+		if (view->mapped && impl_of(view)->moved)
+			impl_of(view)->moved(view);
+		break;
 	}
 }
 
@@ -449,15 +487,26 @@ wm_view_ensure_decoration(struct wm_view *view)
 	    preset != WM_DECOR_NORMAL)
 		wm_decoration_set_preset(view->decoration, preset,
 			view->server->style);
+	/* what the window asked for beats the default */
+	if (view->decoration && view->deco_hint != WM_DECOR_NORMAL)
+		wm_decoration_set_preset(view->decoration,
+			(enum wm_decor_preset)view->deco_hint,
+			view->server->style);
 	if (view->decoration)
-		offset_surface_tree(view);
+		wm_view_place_content(view);
 }
 
 void
 wm_view_map_common(struct wm_view *view, bool want_maximized,
 	bool want_fullscreen)
 {
+	/* Mapped again: it was left as it was, to fade out */
+	if (view->fullscreen) {
+		view->fullscreen = view->fullscreen_shaded = false;
+		wm_view_update_fullscreen_frame(view);
+	}
 	view->mapped = true;
+	wm_pseudo_update(view);
 	view->app_id_at_map = view->app_id && *view->app_id;
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -546,6 +595,7 @@ wm_view_map_common(struct wm_view *view, bool want_maximized,
 		wm_view_toggle_fullscreen(view);
 	view->pending_maximize = view->pending_fullscreen = false;
 
+	view->minimized = false;
 	if (!new_tab)
 		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
 	/* [Maximized] {horz|vert} (these need the window shown) */
@@ -637,6 +687,12 @@ wm_view_unmap_common(struct wm_view *view)
 		view->server->config ? view->server->config->apps_file : NULL);
 	if (view->server->focus_cycle.restore_minimized == view)
 		view->server->focus_cycle.restore_minimized = NULL;
+	if (view->server->snap_step.view == view)
+		wm_snap_step_forget(view->server);
+
+	/* No tab without a window: the next one takes the frame */
+	struct wm_view *heir = view->tab_group ?
+		wm_tab_group_remove(view) : NULL;
 
 	/* Cancel any running fade-in animation */
 	if (view->animation)
@@ -671,8 +727,12 @@ wm_view_unmap_common(struct wm_view *view)
 	}
 
 	/* If this was the focused view, focus the next one */
-	if (view == view->server->focused_view)
-		wm_focus_fallback(view->server, view);
+	if (view == view->server->focused_view) {
+		if (heir && !heir->minimized && !heir->focus_hidden)
+			wm_focus_view(heir, wm_view_surface(heir));
+		else
+			wm_focus_fallback(view->server, view);
+	}
 
 	/* Animate fade-out if configured, otherwise hide immediately */
 	if (view->server->config &&
@@ -686,6 +746,13 @@ wm_view_unmap_common(struct wm_view *view)
 		wlr_scene_node_set_enabled(&view->scene_tree->node, false);
 		wm_toolbar_update_iconbar(view->server->toolbar);
 	}
+	/* Mapped again it is a new window: placed, and in none of the states
+	 * it had (the client was told of them, and is again) */
+	view->maximized = view->maximized_vert = view->maximized_horiz = false;
+	view->lhalf = view->rhalf = false;
+	view->tile.active = view->snap_return.active = false;
+	view->minimized = false;
+	view->x = view->y = 0;
 	/* What was under it gets the pointer */
 	wm_cursor_rebase(view->server);
 }
@@ -730,6 +797,8 @@ wm_view_destroy_common(struct wm_view *view)
 	}
 	if (view->server->focus_cycle.restore_minimized == view)
 		view->server->focus_cycle.restore_minimized = NULL;
+	if (view->server->snap_step.view == view)
+		wm_snap_step_forget(view->server);
 	if (view->server->menu_view == view)
 		view->server->menu_view = NULL;
 
@@ -754,6 +823,7 @@ wm_view_destroy_common(struct wm_view *view)
 	/* The frame tree (the client's surface tree goes with it) */
 	wlr_scene_node_destroy(&view->scene_tree->node);
 	view->scene_tree = NULL;
+	view->pseudo_tree = NULL;
 }
 
 static void
@@ -770,7 +840,7 @@ minimize_fade_done(struct wm_view *view, bool completed, void *data)
 void
 wm_view_minimize(struct wm_view *view)
 {
-	if (!view->scene_tree->node.enabled)
+	if (view->minimized || !view->scene_tree->node.enabled)
 		return; /* already minimized */
 
 	/* Cancel any running animation */
@@ -781,6 +851,7 @@ wm_view_minimize(struct wm_view *view)
 	if (impl_of(view)->set_minimized)
 		impl_of(view)->set_minimized(view, true);
 	view->iconify_seq = ++view->server->focus_seq_counter;
+	view->minimized = true;
 
 	if (view == view->server->focused_view)
 		wm_focus_fallback(view->server, view);
@@ -821,10 +892,14 @@ wm_view_set_title(struct wm_view *view, const char *title)
 	free(view->title);
 	view->title = title ? strdup(title) : NULL;
 
-	/* Re-render decoration to update title text */
-	if (view->decoration && view->server->style) {
-		wm_decoration_update(view->decoration, view->server->style);
-	}
+	/* The frame that shows it: of a tab, the current tab's (its own is
+	 * drawn when it becomes that) */
+	struct wm_view *shown = view->tab_group &&
+		view->tab_group->active_view ?
+		view->tab_group->active_view : view;
+	if (shown->decoration && view->server->style)
+		wm_decoration_update_title(shown->decoration,
+			view->server->style);
 
 	/* Update foreign toplevel handle */
 	wm_foreign_toplevel_update_title(view);
@@ -903,48 +978,71 @@ wm_view_update_icon(struct wm_view *view)
 
 /* --- Toggle decoration --- */
 
+void wm_view_force_decoration(struct wm_view *view);
+
 void
 wm_view_toggle_decoration(struct wm_view *view)
 {
-	if (!view || !view->decoration) {
+	if (!view) {
+		return;
+	}
+	if (!view->decoration) {
+		/* one that draws its own: asked for, it gets ours too */
+		if (view->no_decoration)
+			wm_view_force_decoration(view);
 		return;
 	}
 
 	view->show_decoration = !view->show_decoration;
 
-	if (view->show_decoration) {
-		/* Show decoration and adjust view position for border */
-		wlr_scene_node_set_enabled(
-			&view->decoration->tree->node, true);
+	wlr_scene_node_set_enabled(&view->decoration->tree->node,
+		view->show_decoration);
+	wm_view_place_content(view);
+}
 
-		int top, bottom, left, right;
-		wm_decoration_get_extents(view->decoration,
-			&top, &bottom, &left, &right);
+/*
+ * An explicit wish for a frame (a [Deco] rule, ToggleDecor) beats what the
+ * window asked for: it gets one, and shown
+ */
+void
+wm_view_force_decoration(struct wm_view *view)
+{
+	if (!view)
+		return;
+	view->no_decoration = false;
+	if (view->decoration) {
+		if (!view->show_decoration)
+			wm_view_toggle_decoration(view);
+		return;
+	}
+	wm_view_ensure_decoration(view);
+	if (view->decoration && view == view->server->focused_view &&
+	    view->server->style)
+		wm_decoration_set_focused(view->decoration, true,
+			view->server->style);
+}
 
-		/* Offset the client surface tree within the decoration frame */
-		struct wlr_scene_node *child;
-		wl_list_for_each(child,
-			&view->scene_tree->children, link) {
-			if (child != &view->decoration->tree->node) {
-				wlr_scene_node_set_position(child,
-					left, top);
-				break;
-			}
-		}
-	} else {
-		/* Hide decoration and reset client surface offset */
-		wlr_scene_node_set_enabled(
-			&view->decoration->tree->node, false);
+/*
+ * A window that draws its own decorations (it asked for client-side ones
+ * through xdg-decoration: Electron's frameless windows, Discord's among
+ * them) gets none of ours; one that gives that up gets them.  What
+ * _MOTIF_WM_HINTS does for an X11 window.  Mostly this is before the map,
+ * which only sets the flag; a window already shown has its frame hidden or
+ * shown.
+ */
+void
+wm_view_set_client_decorated(struct wm_view *view, bool client_side)
+{
+	if (!view || view->no_decoration == client_side)
+		return;
+	view->no_decoration = client_side;
 
-		/* Move client surface back to origin of scene tree */
-		struct wlr_scene_node *child;
-		wl_list_for_each(child,
-			&view->scene_tree->children, link) {
-			if (child != &view->decoration->tree->node) {
-				wlr_scene_node_set_position(child, 0, 0);
-				break;
-			}
-		}
+	if (view->decoration) {
+		/* shown when it should hide, or hidden when it should show */
+		if (view->show_decoration == client_side)
+			wm_view_toggle_decoration(view);
+	} else if (!client_side && view->mapped) {
+		wm_view_ensure_decoration(view);
 	}
 }
 

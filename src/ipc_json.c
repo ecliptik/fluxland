@@ -54,6 +54,72 @@ wm_ipc_json_quote(const char *s)
 	return out;
 }
 
+/* The 4 hex digits at s, or -1 */
+static int
+hex4(const char *s, const char *end)
+{
+	if (end - s < 4)
+		return -1;
+	int v = 0;
+	for (int i = 0; i < 4; i++) {
+		char c = s[i];
+		int d = c >= '0' && c <= '9' ? c - '0' :
+			c >= 'a' && c <= 'f' ? c - 'a' + 10 :
+			c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+		if (d < 0)
+			return -1;
+		v = v * 16 + d;
+	}
+	return v;
+}
+
+/*
+ * Decode a \u escape: *s is at its 'u', and is left at its last character.
+ * Writes UTF-8 to out, never longer than the escape was, and returns its
+ * length. What is no character (half a surrogate pair, NUL) becomes U+FFFD.
+ */
+static size_t
+unescape_unicode(const char **s, const char *end, char *out)
+{
+	int cp = hex4(*s + 1, end);
+	if (cp < 0) {
+		*out = 'u';
+		return 1;
+	}
+	*s += 4;
+	if (cp >= 0xD800 && cp < 0xDC00 && end - *s > 2 &&
+	    (*s)[1] == '\\' && (*s)[2] == 'u') {
+		int low = hex4(*s + 3, end);
+		if (low >= 0xDC00 && low < 0xE000) {
+			cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+			*s += 6;
+		}
+	}
+	if (cp == 0 || (cp >= 0xD800 && cp < 0xE000))
+		cp = 0xFFFD;
+
+	if (cp < 0x80) {
+		out[0] = (char)cp;
+		return 1;
+	}
+	if (cp < 0x800) {
+		out[0] = (char)(0xC0 | cp >> 6);
+		out[1] = (char)(0x80 | (cp & 0x3F));
+		return 2;
+	}
+	if (cp < 0x10000) {
+		out[0] = (char)(0xE0 | cp >> 12);
+		out[1] = (char)(0x80 | (cp >> 6 & 0x3F));
+		out[2] = (char)(0x80 | (cp & 0x3F));
+		return 3;
+	}
+	out[0] = (char)(0xF0 | cp >> 18);
+	out[1] = (char)(0x80 | (cp >> 12 & 0x3F));
+	out[2] = (char)(0x80 | (cp >> 6 & 0x3F));
+	out[3] = (char)(0x80 | (cp & 0x3F));
+	return 4;
+}
+
 char *
 wm_ipc_json_get_string(const char *json, const char *key)
 {
@@ -105,6 +171,11 @@ wm_ipc_json_get_string(const char *json, const char *key)
 								case 'n':  val[j++] = '\n'; break;
 								case 't':  val[j++] = '\t'; break;
 								case 'r':  val[j++] = '\r'; break;
+								case 'b':  val[j++] = '\b'; break;
+								case 'f':  val[j++] = '\f'; break;
+								case 'u':
+									j += unescape_unicode(&s, end, val + j);
+									break;
 								default:   val[j++] = *s;   break;
 								}
 							} else {

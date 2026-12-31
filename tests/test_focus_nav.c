@@ -28,7 +28,7 @@
 
 /* --- Stub call counters for verification --- */
 
-static int stub_update_iconbar_count;
+static int stub_update_focus_count;
 static int stub_broadcast_count;
 static int stub_switch_next_count;
 static int stub_switch_prev_count;
@@ -55,8 +55,8 @@ void wm_json_escape(char *dst, size_t dst_size, const char *src)
 
 /* --- Stubs for functions called by focus_nav.c --- */
 
-void wm_toolbar_update_iconbar(struct wm_toolbar *t)
-	{ (void)t; stub_update_iconbar_count++; }
+void wm_toolbar_update_focus(struct wm_toolbar *t)
+	{ (void)t; stub_update_focus_count++; }
 static int stub_run_button_count;
 void wm_toolbar_run_button(struct wm_toolbar *t, struct wm_toolbar_tool *tool,
 	uint32_t button)
@@ -66,6 +66,7 @@ void wm_ipc_broadcast_event(struct wm_ipc_server *ipc,
 	{ (void)ipc; (void)event; stub_broadcast_count++;
 	  if (json) snprintf(last_broadcast_event,
 		sizeof(last_broadcast_event), "%s", json); }
+bool wm_session_is_locked(struct wm_server *s) { (void)s; return false; }
 void wm_workspace_switch_next(struct wm_server *s)
 	{ (void)s; stub_switch_next_count++; }
 void wm_workspace_switch_prev(struct wm_server *s)
@@ -74,6 +75,7 @@ void wm_focus_next_view(struct wm_server *s)
 	{ (void)s; stub_focus_next_count++; }
 void wm_focus_prev_view(struct wm_server *s)
 	{ (void)s; stub_focus_prev_count++; }
+void wm_view_present(struct wm_view *v) { wm_focus_view(v, NULL); }
 void wm_focus_view(struct wm_view *v, struct wlr_surface *s)
 	{ (void)v; (void)s; stub_focus_view_count++; }
 
@@ -86,7 +88,7 @@ static struct wm_toolbar_tool test_tools[5];
 static void
 reset_counters(void)
 {
-	stub_update_iconbar_count = 0;
+	stub_update_focus_count = 0;
 	stub_broadcast_count = 0;
 	stub_switch_next_count = 0;
 	stub_switch_prev_count = 0;
@@ -148,7 +150,7 @@ test_enter_toolbar(void)
 
 	assert(test_server.focus_nav.zone == WM_FOCUS_ZONE_TOOLBAR);
 	assert(test_server.focus_nav.toolbar_index == 0);
-	assert(stub_update_iconbar_count == 1);
+	assert(stub_update_focus_count == 1);
 	assert(stub_broadcast_count == 1);
 	assert(strstr(last_broadcast_event,
 		"\"target\":\"toolbar\"") != NULL);
@@ -168,7 +170,7 @@ test_enter_toolbar_guards(void)
 	test_server.toolbar = NULL;
 	wm_focus_nav_enter_toolbar(&test_server);
 	assert(test_server.focus_nav.zone == WM_FOCUS_ZONE_WINDOWS);
-	assert(stub_update_iconbar_count == 0);
+	assert(stub_update_focus_count == 0);
 
 	/* Invisible toolbar */
 	setup();
@@ -209,7 +211,7 @@ test_return_to_windows(void)
 
 	assert(test_server.focus_nav.zone == WM_FOCUS_ZONE_WINDOWS);
 	assert(test_server.focus_nav.toolbar_index == -1);
-	assert(stub_update_iconbar_count == 1);
+	assert(stub_update_focus_count == 1);
 	printf("  PASS: test_return_to_windows\n");
 }
 
@@ -220,7 +222,7 @@ test_return_to_windows_noop(void)
 	setup();
 	/* Already in WINDOWS zone */
 	wm_focus_nav_return_to_windows(&test_server);
-	assert(stub_update_iconbar_count == 0);
+	assert(stub_update_focus_count == 0);
 	assert(stub_broadcast_count == 0);
 	printf("  PASS: test_return_to_windows_noop\n");
 }
@@ -261,7 +263,7 @@ test_next_element(void)
 	/* Move from 0 to 1 */
 	wm_focus_nav_next_element(&test_server);
 	assert(test_server.focus_nav.toolbar_index == 1);
-	assert(stub_update_iconbar_count == 1);
+	assert(stub_update_focus_count == 1);
 	assert(stub_broadcast_count == 1);
 	assert(strstr(last_broadcast_event,
 		"\"element\":\"Workspace Name\"") != NULL);
@@ -289,7 +291,7 @@ test_prev_element(void)
 	/* Wrap from 0 to 2 (last) */
 	wm_focus_nav_prev_element(&test_server);
 	assert(test_server.focus_nav.toolbar_index == 2);
-	assert(stub_update_iconbar_count == 1);
+	assert(stub_update_focus_count == 1);
 
 	/* Move from 2 to 1 */
 	wm_focus_nav_prev_element(&test_server);
@@ -309,11 +311,11 @@ test_next_prev_not_in_toolbar(void)
 	/* Zone is WINDOWS */
 	wm_focus_nav_next_element(&test_server);
 	assert(test_server.focus_nav.toolbar_index == -1);
-	assert(stub_update_iconbar_count == 0);
+	assert(stub_update_focus_count == 0);
 
 	wm_focus_nav_prev_element(&test_server);
 	assert(test_server.focus_nav.toolbar_index == -1);
-	assert(stub_update_iconbar_count == 0);
+	assert(stub_update_focus_count == 0);
 	printf("  PASS: test_next_prev_not_in_toolbar\n");
 }
 

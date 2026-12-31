@@ -37,6 +37,9 @@
 #include "style.h"
 #include "slit.h"
 #include "toolbar.h"
+#ifdef WM_HAS_SYSTRAY
+#include "systray_menu.h"
+#endif
 #include "util.h"
 #include "view.h"
 #include "workspace.h"
@@ -452,67 +455,6 @@ handle_config_command(struct wm_server *server, const char *cmd)
 		wm_slit_relayout(server->slit);
 }
 
-static struct wm_menu *
-create_focus_submenu(struct wm_server *server)
-{
-	struct wm_menu *menu = menu_create(server, _("Focus Model"));
-	if (!menu)
-		return NULL;
-
-	struct { const char *label; const char *cmd; } items[] = {
-		{N_("Click To Focus"),    "config:focus_policy 0"},
-		{N_("Sloppy Focus"),      "config:focus_policy 1"},
-		{N_("Strict Mouse Focus"),"config:focus_policy 2"},
-	};
-
-	for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
-		struct wm_menu_item *item = menu_item_create(
-			WM_MENU_COMMAND, _(items[i].label));
-		if (item) {
-			item->command = strdup(items[i].cmd);
-			wl_list_insert(menu->items.prev, &item->link);
-		}
-	}
-
-	return menu;
-}
-
-static struct wm_menu *
-create_tab_placement_submenu(struct wm_server *server)
-{
-	struct wm_menu *menu = menu_create(server, _("Tab Placement"));
-	if (!menu)
-		return NULL;
-
-	struct { const char *label; const char *cmd; } items[] = {
-		{N_("Top Left"),     "config:tab_placement 0"},
-		{N_("Top Center"),   "config:tab_placement 1"},
-		{N_("Top Right"),    "config:tab_placement 2"},
-		{N_("Bottom Left"),  "config:tab_placement 3"},
-		{N_("Bottom Center"), "config:tab_placement 4"},
-		{N_("Bottom Right"), "config:tab_placement 5"},
-		{N_("Left Top"),     "config:tab_placement 6"},
-		{N_("Left Center"),  "config:tab_placement 7"},
-		{N_("Left Bottom"),  "config:tab_placement 8"},
-		{N_("Right Top"),    "config:tab_placement 9"},
-		{N_("Right Center"), "config:tab_placement 10"},
-		{N_("Right Bottom"), "config:tab_placement 11"},
-	};
-
-	for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
-		struct wm_menu_item *item = menu_item_create(
-			WM_MENU_COMMAND, _(items[i].label));
-		if (item) {
-			item->command = strdup(items[i].cmd);
-			wl_list_insert(menu->items.prev, &item->link);
-		}
-	}
-
-	return menu;
-}
-
-/* --- The toolbar's and the slit's menus (Fluxbox's) --- */
-
 static void
 add_config_item(struct wm_menu *menu, const char *label, const char *cmd,
 	bool toggle, bool checked)
@@ -525,6 +467,77 @@ add_config_item(struct wm_menu *menu, const char *label, const char *cmd,
 	item->checked = checked;
 	wl_list_insert(menu->items.prev, &item->link);
 }
+
+/* A "config:KEY VALUE" item, one of its menu's choices */
+static void
+add_choice_item(struct wm_menu *menu, const char *label, const char *key,
+	int value, int current)
+{
+	struct wm_menu_item *item = menu_item_create(WM_MENU_COMMAND, label);
+	if (!item)
+		return;
+	char cmd[64];
+	snprintf(cmd, sizeof(cmd), "config:%s %d", key, value);
+	item->command = strdup(cmd);
+	item->toggle = item->choice = true;
+	item->checked = value == current;
+	wl_list_insert(menu->items.prev, &item->link);
+}
+
+static struct wm_menu *
+create_focus_submenu(struct wm_server *server)
+{
+	struct wm_menu *menu = menu_create(server, _("Focus Model"));
+	if (!menu)
+		return NULL;
+
+	static const char *const labels[] = {
+		N_("Click To Focus"),
+		N_("Sloppy Focus"),
+		N_("Strict Mouse Focus"),
+	};
+
+	/* In the order of their values */
+	struct wm_config *cfg = server->config;
+	for (int i = 0; i < (int)(sizeof(labels) / sizeof(labels[0])); i++)
+		add_choice_item(menu, _(labels[i]), "focus_policy", i,
+			cfg ? (int)cfg->focus_policy : -1);
+
+	return menu;
+}
+
+static struct wm_menu *
+create_tab_placement_submenu(struct wm_server *server)
+{
+	struct wm_menu *menu = menu_create(server, _("Tab Placement"));
+	if (!menu)
+		return NULL;
+
+	static const char *const labels[] = {
+		N_("Top Left"),
+		N_("Top Center"),
+		N_("Top Right"),
+		N_("Bottom Left"),
+		N_("Bottom Center"),
+		N_("Bottom Right"),
+		N_("Left Top"),
+		N_("Left Center"),
+		N_("Left Bottom"),
+		N_("Right Top"),
+		N_("Right Center"),
+		N_("Right Bottom"),
+	};
+
+	/* In the order of their values */
+	struct wm_config *cfg = server->config;
+	for (int i = 0; i < (int)(sizeof(labels) / sizeof(labels[0])); i++)
+		add_choice_item(menu, _(labels[i]), "tab_placement", i,
+			cfg ? (int)cfg->tab_placement : -1);
+
+	return menu;
+}
+
+/* --- The toolbar's and the slit's menus (Fluxbox's) --- */
 
 /* A submenu of "config:KEY N" choices, the current one checked */
 static struct wm_menu *
@@ -544,10 +557,7 @@ add_choice_submenu(struct wm_server *server, struct wm_menu *menu,
 				wl_list_insert(sub->items.prev, &blank->link);
 			continue;
 		}
-		char cmd[64];
-		snprintf(cmd, sizeof(cmd), "config:%s %d", key, values[i]);
-		add_config_item(sub, _(labels[i]), cmd, true,
-			values[i] == current);
+		add_choice_item(sub, _(labels[i]), key, values[i], current);
 	}
 	struct wm_menu_item *item = menu_item_create(WM_MENU_SUBMENU, title);
 	if (!item) {
@@ -989,6 +999,46 @@ wm_menu_show(struct wm_menu *menu, int x, int y)
 			menu->height - menu->items_y - bw);
 		cairo_fill(bcr);
 		cairo_destroy(bcr);
+
+		/*
+		 * Shape::update cuts the inner area by its own corners
+		 * (ShapeClip) and the whole window, border included, by
+		 * its own (ShapeBounding): what lies between the two cuts
+		 * is the border, so it follows the arc.  The pixels the
+		 * inner cut takes get the border's color, then the outer
+		 * cut takes its own.
+		 */
+		int iw = menu->width - 2 * bw, ih = menu->height - 2 * bw;
+		if (bw > 0 && iw > 0 && ih > 0) {
+			cairo_surface_flush(bs);
+			unsigned char *bd = cairo_image_surface_get_data(bs);
+			int bstride = cairo_image_surface_get_stride(bs);
+			uint32_t bpx = 0xff000000u | ((uint32_t)bc->r << 16) |
+				((uint32_t)bc->g << 8) | bc->b;
+			for (int cy = 0; cy < 2; cy++) {
+				for (int cx = 0; cx < 2; cx++) {
+					int x0 = cx ? iw - 8 : 0;
+					int y0 = cy ? ih - 8 : 0;
+					for (int py = y0; py < y0 + 8; py++) {
+						for (int px = x0; px < x0 + 8;
+						     px++) {
+							if (px < 0 || py < 0 ||
+							    px >= iw || py >= ih ||
+							    !wm_corner_cut_at(iw,
+								ih, corners,
+								px, py))
+								continue;
+							*(uint32_t *)(bd +
+								(size_t)(bw + py) *
+								bstride +
+								(size_t)(bw + px) *
+								4) = bpx;
+						}
+					}
+				}
+			}
+			cairo_surface_mark_dirty(bs);
+		}
 		wm_cut_corners(bs, 0, 0, menu->width, menu->height, corners);
 		struct wlr_buffer *bb = wlr_buffer_from_cairo(bs);
 		struct wlr_scene_buffer *border =
@@ -1022,7 +1072,9 @@ wm_menu_show(struct wm_menu *menu, int x, int y)
 
 	/* Title bar */
 	cairo_surface_t *title_surf = render_menu_title(menu, style);
-	wm_cut_corners(title_surf, bw, bw, menu->width, menu->height, corners);
+	/* The inner area's own corners (see the border above) */
+	wm_cut_corners(title_surf, 0, 0, menu->width - 2 * bw,
+		menu->height - 2 * bw, corners);
 	struct wlr_buffer *title_buf = wlr_buffer_from_cairo(title_surf);
 	menu->title_buf = wlr_scene_buffer_create(menu->scene_tree, title_buf);
 	if (title_buf) {
@@ -1032,8 +1084,8 @@ wm_menu_show(struct wm_menu *menu, int x, int y)
 
 	/* Items area */
 	cairo_surface_t *items_surf = render_menu_items(menu, style);
-	wm_cut_corners(items_surf, bw, menu->items_y, menu->width,
-		menu->height, corners);
+	wm_cut_corners(items_surf, 0, menu->items_y - bw,
+		menu->width - 2 * bw, menu->height - 2 * bw, corners);
 	struct wlr_buffer *items_buf = wlr_buffer_from_cairo(items_surf);
 	menu->items_buf = wlr_scene_buffer_create(menu->scene_tree, items_buf);
 	if (items_buf) {
@@ -1081,6 +1133,9 @@ static struct {
 	double dx, dy;
 } menu_press;
 
+/* The menu whose item is being executed; NULL once it is destroyed */
+static struct wm_menu *running_menu;
+
 void
 wm_menu_hide(struct wm_menu *menu)
 {
@@ -1108,6 +1163,11 @@ wm_menu_hide(struct wm_menu *menu)
 	menu->hilite_rect = NULL;
 	menu->visible = false;
 	menu->selected_index = -1;
+	if (menu->on_close) {
+		void (*on_close)(struct wm_menu *, void *) = menu->on_close;
+		menu->on_close = NULL;
+		on_close(menu, menu->on_close_data);
+	}
 
 	/* Clear search buffer */
 	menu->search_len = 0;
@@ -1319,18 +1379,24 @@ menu_target(struct wm_menu *menu)
 static void execute_menu_item_now(struct wm_menu *menu,
 	struct wm_menu_item *item, struct wm_view *target, uint32_t button);
 
-static void
+/* Returns whether the menu is still there: Reconfigure, for one, destroys
+ * them all */
+static bool
 execute_menu_item_button(struct wm_menu *menu, struct wm_menu_item *item,
 	uint32_t button)
 {
 	if (!menu || !item) {
-		return;
+		return menu != NULL;
 	}
 	struct wm_server *server = menu->server;
 	struct wm_view *target = menu_target(menu);
+	running_menu = menu;
 	server->menu_executing = true;
 	execute_menu_item_now(menu, item, target, button);
 	server->menu_executing = false;
+	bool alive = running_menu == menu;
+	running_menu = NULL;
+	return alive;
 }
 
 static void
@@ -1458,8 +1524,14 @@ execute_menu_item_now(struct wm_menu *menu, struct wm_menu_item *item,
 			/* Config submenu commands use "config:" prefix */
 			if (strncmp(command, "config:", 7) == 0) {
 				handle_config_command(server, command + 7);
-				/* Toggle the checked indicator */
-				item->checked = !item->checked;
+				/* Show it: turned on or off, or chosen in
+				 * place of the others */
+				struct wm_menu_item *other;
+				wl_list_for_each(other, &menu->items, link) {
+					if (item->choice && other->choice)
+						other->checked = false;
+				}
+				item->checked = item->choice || !item->checked;
 				break;
 			}
 			/*
@@ -1497,22 +1569,8 @@ execute_menu_item_now(struct wm_menu *menu, struct wm_menu_item *item,
 			wlr_log(WLR_DEBUG, "%s", "menu: entry view no longer exists");
 			break;
 		}
-		/* Switch to the view's workspace */
-		if (item->command) {
-			int ws_idx;
-			if (safe_atoi(item->command, &ws_idx))
-				wm_workspace_switch(server, ws_idx);
-		}
-		/* De-iconify if minimized */
-		if (!entry->scene_tree->node.enabled) {
-			wlr_scene_node_set_enabled(
-				&entry->scene_tree->node, true);
-			wm_foreign_toplevel_set_minimized(entry, false);
-		}
-		/* Focus and raise */
-		wm_focus_view(entry,
-			wm_view_surface(entry));
-		wm_view_raise(entry);
+		/* Its workspace, its tab, deiconified, focused, raised */
+		wm_view_present(entry);
 		break;
 	}
 
@@ -1527,8 +1585,20 @@ execute_menu_item_now(struct wm_menu *menu, struct wm_menu_item *item,
 		}
 		break;
 
+	case WM_MENU_CALLBACK:
+		if (item->callback)
+			item->callback(server, item->callback_data);
+		break;
+
 	case WM_MENU_ICONS:
 	case WM_MENU_CONFIG:
+	case WM_MENU_DBUSMENU:
+#ifdef WM_HAS_SYSTRAY
+		/* command is "bus path id": the application is told */
+		wm_systray_menu_activate(server, item->command);
+#endif
+		break;
+
 	case WM_MENU_WORKSPACES:
 	case WM_MENU_SENDTO:
 	case WM_MENU_LAYER:
@@ -1599,6 +1669,23 @@ search_timer_cb(void *data)
 	menu->search_len = 0;
 	menu->search_buf[0] = '\0';
 	return 0;
+}
+
+/* Tell the item a key moved to, for accessibility */
+static void
+broadcast_selection(struct wm_menu *menu, const struct wm_menu_item *item)
+{
+	if (!menu->server || !item->label)
+		return;
+	char label[256], buf[512];
+	wm_json_escape(label, sizeof(label), item->label);
+	snprintf(buf, sizeof(buf),
+		"{\"event\":\"focus_changed\",\"data\":{"
+		"\"target\":\"menu\",\"label\":\"%s\","
+		"\"index\":%d,\"has_submenu\":%s}}",
+		label, menu->selected_index, item->submenu ? "true" : "false");
+	wm_ipc_broadcast_event(&menu->server->ipc,
+		WM_IPC_EVENT_FOCUS_CHANGED, buf);
 }
 
 static bool
@@ -1744,19 +1831,7 @@ wm_menu_handle_key_for(struct wm_menu *root_menu, xkb_keysym_t sym)
 			if (item && item->type != WM_MENU_SEPARATOR) {
 				menu->selected_index = idx;
 				menu_update_render(menu);
-				/* Broadcast focus change for accessibility */
-				if (menu->server && item->label) {
-					char buf[512];
-					snprintf(buf, sizeof(buf),
-						"{\"event\":\"focus_changed\",\"data\":{"
-						"\"target\":\"menu\",\"label\":\"%s\","
-						"\"index\":%d,\"has_submenu\":%s}}",
-						item->label,
-						menu->selected_index,
-						item->submenu ? "true" : "false");
-					wm_ipc_broadcast_event(&menu->server->ipc,
-						WM_IPC_EVENT_FOCUS_CHANGED, buf);
-				}
+				broadcast_selection(menu, item);
 				return true;
 			}
 		}
@@ -1776,19 +1851,7 @@ wm_menu_handle_key_for(struct wm_menu *root_menu, xkb_keysym_t sym)
 			if (item && item->type != WM_MENU_SEPARATOR) {
 				menu->selected_index = idx;
 				menu_update_render(menu);
-				/* Broadcast focus change for accessibility */
-				if (menu->server && item->label) {
-					char buf[512];
-					snprintf(buf, sizeof(buf),
-						"{\"event\":\"focus_changed\",\"data\":{"
-						"\"target\":\"menu\",\"label\":\"%s\","
-						"\"index\":%d,\"has_submenu\":%s}}",
-						item->label,
-						menu->selected_index,
-						item->submenu ? "true" : "false");
-					wm_ipc_broadcast_event(&menu->server->ipc,
-						WM_IPC_EVENT_FOCUS_CHANGED, buf);
-				}
+				broadcast_selection(menu, item);
 				return true;
 			}
 		}
@@ -2082,8 +2145,8 @@ wm_menu_handle_button_for(struct wm_menu *root_menu, double lx, double ly,
 			execute_menu_item_button(hit_menu, item, button);
 		} else {
 			/* Toggles and such stay, showing what they did */
-			execute_menu_item_button(hit_menu, item, button);
-			if (hit_menu->visible)
+			if (execute_menu_item_button(hit_menu, item, button) &&
+			    hit_menu->visible)
 				menu_update_render(hit_menu);
 		}
 		return true;
@@ -2138,6 +2201,8 @@ wm_menu_destroy(struct wm_menu *menu)
 	}
 
 	wm_menu_hide(menu);
+	if (running_menu == menu)
+		running_menu = NULL;
 
 	struct wm_menu_item *item, *tmp;
 	wl_list_for_each_safe(item, tmp, &menu->items, link) {

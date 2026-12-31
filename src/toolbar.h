@@ -138,6 +138,8 @@ struct wm_toolbar {
 	struct wm_iconbar_entry *ib_cached_entries;
 	char **ib_cached_titles; /* copies: a view's title is freed on change */
 	int ib_cached_count;
+	/* The iconbar as last drawn, to draw one entry again in it */
+	void *ib_surface;	/* cairo_surface_t */
 
 	/* Clock timer */
 	struct wl_event_source *clock_timer;
@@ -164,6 +166,9 @@ void wm_toolbar_update_workspace(struct wm_toolbar *toolbar);
 /* Update the icon bar window list (call on map/unmap/focus/title change) */
 void wm_toolbar_update_iconbar(struct wm_toolbar *toolbar);
 
+/* Show which tool has the keyboard focus, after it changed (focus_nav.c) */
+void wm_toolbar_update_focus(struct wm_toolbar *toolbar);
+
 /*
  * Take the toolbar's space out of an output's usable area (layout
  * coordinates) when it is on that output and windows should avoid it.
@@ -174,6 +179,21 @@ void wm_toolbar_reserve(struct wm_toolbar *toolbar, struct wm_output *output,
 
 /* Recalculate toolbar geometry (call on output resize) */
 void wm_toolbar_relayout(struct wm_toolbar *toolbar);
+
+/* The init was read again: its tools and all else (Reconfigure) */
+void wm_toolbar_reconfigure(struct wm_toolbar *toolbar);
+
+/*
+ * SetToolbarHead: put the toolbar on a head, given by number as toolbar.onhead
+ * has (from 1), until the next one or until it is "" or 0 (the configured
+ * place again).  SetToolbarOutput: the same, given by connector name
+ * (HDMI-A-1), as toolbar.onoutput has.  Unlike a change of those settings
+ * they neither rewrite the init nor reconfigure.  The monitor is what is
+ * kept: when it goes away the toolbar goes to its configured place, and when
+ * it returns it goes back.  False when there is no such enabled head.
+ */
+bool wm_toolbar_set_head(struct wm_server *server, const char *argument);
+bool wm_toolbar_set_output(struct wm_server *server, const char *argument);
 
 /* Handle scroll/wheel on toolbar; returns true if consumed */
 bool wm_toolbar_handle_scroll(struct wm_toolbar *toolbar,

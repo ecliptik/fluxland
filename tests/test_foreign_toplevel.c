@@ -243,6 +243,10 @@ struct wm_view {
 	struct wm_animation *animation;
 	int focus_protection;
 	bool ignore_size_hints;
+	int pseudo_rule;
+	struct wlr_scene_tree *pseudo_tree;
+	struct wlr_box pseudo_box;
+	unsigned pseudo_generation;
 	struct wlr_foreign_toplevel_handle_v1 *foreign_toplevel_handle;
 	struct wlr_ext_foreign_toplevel_handle_v1 *ext_toplevel_handle;
 	struct wlr_output *foreign_output;
@@ -548,13 +552,6 @@ wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled)
 	g_last_scene_enabled = enabled;
 }
 
-static void
-wlr_seat_keyboard_notify_clear_focus(struct wlr_seat *seat)
-{
-	(void)seat;
-	g_seat_clear_focus_count++;
-}
-
 /* --- Stub compositor functions --- */
 
 static void
@@ -621,6 +618,12 @@ wm_view_unminimize(struct wm_view *view)
 /* view.c backend accessors (xdg-only stand-ins) */
 #define VIEW_STUB_CLOSE
 #define VIEW_STUB_SURFACE
+static void
+wm_view_present(struct wm_view *view)
+{
+	wm_focus_view(view, NULL);
+}
+
 #include "view_backend_stubs.c"
 
 #include "foreign_toplevel.c"

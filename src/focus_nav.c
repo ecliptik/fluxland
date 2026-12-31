@@ -17,6 +17,7 @@
 #include "focus_nav.h"
 #include "ipc.h"
 #include "server.h"
+#include "session_lock.h"
 #include "slit.h"
 #include "toolbar.h"
 #include "util.h"
@@ -67,7 +68,7 @@ wm_focus_nav_enter_toolbar(struct wm_server *server)
 	server->focus_nav.toolbar_index = 0;
 
 	/* Redraw toolbar with focus indicator */
-	wm_toolbar_update_iconbar(toolbar);
+	wm_toolbar_update_focus(toolbar);
 
 	/* Broadcast focus_changed event for screen readers */
 	struct wm_toolbar_tool *tool = &toolbar->tools[0];
@@ -98,7 +99,7 @@ wm_focus_nav_return_to_windows(struct wm_server *server)
 
 	/* Redraw toolbar without focus indicator */
 	if (server->toolbar) {
-		wm_toolbar_update_iconbar(server->toolbar);
+		wm_toolbar_update_focus(server->toolbar);
 	}
 
 	/* Re-announce the focused window for screen readers */
@@ -121,7 +122,7 @@ wm_focus_nav_return_to_windows(struct wm_server *server)
 			WM_IPC_EVENT_FOCUS_CHANGED, buf);
 	}
 
-	wlr_log(WLR_DEBUG, "focus_nav: returned to windows");
+	wlr_log(WLR_DEBUG, "%s", "focus_nav: returned to windows");
 }
 
 void
@@ -143,7 +144,7 @@ wm_focus_nav_next_element(struct wm_server *server)
 	server->focus_nav.toolbar_index = next;
 
 	/* Redraw toolbar with updated focus indicator */
-	wm_toolbar_update_iconbar(toolbar);
+	wm_toolbar_update_focus(toolbar);
 
 	/* Broadcast for screen readers */
 	struct wm_toolbar_tool *tool = &toolbar->tools[next];
@@ -181,7 +182,7 @@ wm_focus_nav_prev_element(struct wm_server *server)
 	server->focus_nav.toolbar_index = prev;
 
 	/* Redraw toolbar with updated focus indicator */
-	wm_toolbar_update_iconbar(toolbar);
+	wm_toolbar_update_focus(toolbar);
 
 	/* Broadcast for screen readers */
 	struct wm_toolbar_tool *tool = &toolbar->tools[prev];
@@ -236,8 +237,7 @@ wm_focus_nav_activate(struct wm_server *server)
 		if (toolbar->ib_count > 0 && toolbar->ib_entries) {
 			struct wm_view *view = toolbar->ib_entries[0].view;
 			if (view) {
-				wm_focus_view(view,
-					wm_view_surface(view));
+				wm_view_present(view);
 				/* Return to window zone */
 				wm_focus_nav_return_to_windows(server);
 			}
@@ -351,7 +351,8 @@ wm_focus_nav_slit_prev(struct wm_server *server)
 void
 wm_focus_nav_slit_activate(struct wm_server *server)
 {
-	if (server->focus_nav.zone != WM_FOCUS_ZONE_SLIT || !server->slit)
+	if (server->focus_nav.zone != WM_FOCUS_ZONE_SLIT || !server->slit ||
+	    wm_session_is_locked(server))
 		return;
 
 	/* Find the slit client at the current index */

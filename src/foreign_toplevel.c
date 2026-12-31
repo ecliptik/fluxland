@@ -30,7 +30,8 @@ handle_request_activate(struct wl_listener *listener, void *data)
 {
 	struct wm_view *view =
 		wl_container_of(listener, view, foreign_toplevel_request_activate);
-	wm_focus_view(view, wm_view_surface(view));
+	/* A taskbar lists the minimized ones, other workspaces' and tabs too */
+	wm_view_present(view);
 }
 
 static void

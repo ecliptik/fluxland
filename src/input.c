@@ -44,6 +44,32 @@ configure_pointer(struct wm_server *server, struct wlr_input_device *device)
 		server->config->input_rule_count);
 }
 
+bool
+wm_input_horizontal_scroll(struct wm_server *server,
+	struct wlr_input_device *device)
+{
+	if (!server->config || server->config->input_rule_count == 0 ||
+	    !wlr_input_device_is_libinput(device))
+		return true;
+	return wm_input_config_horizontal_scroll(
+		wlr_libinput_get_device_handle(device), device->name,
+		server->config->input_rules,
+		server->config->input_rule_count);
+}
+
+int
+wm_input_tap_dropped(struct wm_server *server,
+	struct wlr_input_device *device, uint32_t button)
+{
+	if (!server->config || server->config->input_rule_count == 0 ||
+	    !wlr_input_device_is_libinput(device))
+		return 0;
+	return wm_input_config_tap_dropped(
+		wlr_libinput_get_device_handle(device), device->name,
+		server->config->input_rules,
+		server->config->input_rule_count, button);
+}
+
 static void
 handle_pointer_destroy(struct wl_listener *listener, void *data)
 {
@@ -201,9 +227,11 @@ handle_request_cursor(struct wl_listener *listener, void *data)
 
 	/*
 	 * Only honor cursor image requests from the client that
-	 * currently has pointer focus.
+	 * currently has pointer focus, and not while a window is moved or
+	 * resized: that has its own.
 	 */
-	if (focused_client == event->seat_client) {
+	if (focused_client == event->seat_client &&
+	    server->cursor_mode == WM_CURSOR_PASSTHROUGH) {
 		wlr_cursor_set_surface(server->cursor, event->surface,
 			event->hotspot_x, event->hotspot_y);
 	}

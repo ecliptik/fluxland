@@ -162,6 +162,8 @@ test_input_settings(void)
 	write_file(TEST_INIT,
 		"session.input.naturalScroll: true\n"
 		"session.input.touchpad.tap: yes\n"
+		"session.input.touchpad.horizontalScroll: false\n"
+		"session.input.touchpad.tapFingers: 3\n"
 		"session.input.pointer.accelSpeed: -0.3\n"
 		"session.input.device.SynPS_2_Synaptics_TouchPad.clickMethod: "
 		"clickFinger\n"
@@ -174,6 +176,8 @@ test_input_settings(void)
 
 	write_file(TEST_INIT,
 		"session.input.tap: maybe\n"           /* bad bool */
+		"session.input.horizontalScroll: 2\n"  /* bad bool */
+		"session.input.tapFingers: 13\n"       /* not 1 to 3 */
 		"session.input.accelSpeed: 2\n"        /* out of range */
 		"session.input.scrollMethod: diagonal\n" /* bad enum */
 		"session.input.tapp: true\n"           /* unknown setting */
@@ -181,7 +185,7 @@ test_input_settings(void)
 	);
 	config_result_init(&result);
 	validate_init_file(TEST_INIT, &result);
-	assert(result.count == 5);
+	assert(result.count == 7);
 	assert(config_result_has_errors(&result));
 	config_result_destroy(&result);
 	printf("  PASS: test_input_settings\n");
@@ -266,6 +270,55 @@ test_invalid_alpha(void)
 
 	config_result_destroy(&result);
 	printf("  PASS: test_invalid_alpha\n");
+}
+
+static void
+test_dpi_validation(void)
+{
+	write_file(TEST_INIT, "session.dpi: 96\n");
+	struct config_result result;
+	config_result_init(&result);
+	validate_init_file(TEST_INIT, &result);
+	assert(config_result_has_errors(&result) == false);
+	config_result_destroy(&result);
+
+	/* Out of range is a warning, as for every number */
+	write_file(TEST_INIT, "session.dpi: 5000\n");
+	config_result_init(&result);
+	validate_init_file(TEST_INIT, &result);
+	bool found_range = false;
+	for (int i = 0; i < result.count; i++) {
+		if (result.errors[i].message &&
+		    strstr(result.errors[i].message, "out of range"))
+			found_range = true;
+	}
+	assert(found_range);
+	config_result_destroy(&result);
+	printf("  PASS: test_dpi_validation\n");
+}
+
+static void
+test_input_emulation_validation(void)
+{
+	write_file(TEST_INIT,
+		"session.xwayland.inputEmulation: ask\n"
+		"session.xwayland.inputEmulation.allow: steam xdotool\n"
+		"session.xwayland.inputEmulation.deny: x11vnc\n"
+	);
+	struct config_result result;
+	config_result_init(&result);
+	validate_init_file(TEST_INIT, &result);
+	assert(config_result_has_errors(&result) == false);
+	config_result_destroy(&result);
+
+	write_file(TEST_INIT,
+		"session.xwayland.inputEmulation: sometimes\n"
+	);
+	config_result_init(&result);
+	validate_init_file(TEST_INIT, &result);
+	assert(config_result_has_errors(&result) == true);
+	config_result_destroy(&result);
+	printf("  PASS: test_input_emulation_validation\n");
 }
 
 static void
@@ -456,6 +509,35 @@ test_unknown_action(void)
 
 	config_result_destroy(&result);
 	printf("  PASS: test_unknown_action\n");
+}
+
+/* Window lists are only parsed when the command runs: a bad one must be
+ * found here, not when Alt+Tab does nothing */
+static void
+test_bad_window_list(void)
+{
+	write_file(TEST_KEYS,
+		"Mod1 Tab :NextWindow {groups} (workspace=[current])  "
+		"!! FBCV13 !!\n"
+		"Mod4 1 :GoToWindow 1 (name=x)\n"
+		"Mod4 a :NextWindow (name=x) junk\n"
+		"Mod4 b :MacroCmd {Raise} {PrevWindow (name=x}\n"
+		"Mod4 c :GoToWindow 2 (name=x) junk\n"
+	);
+
+	struct config_result result;
+	config_result_init(&result);
+	validate_keys_file(TEST_KEYS, &result);
+
+	assert(result.count == 3);
+	for (int i = 0; i < result.count; i++) {
+		assert(result.errors[i].fatal &&
+			result.errors[i].line == i + 3 &&
+			strstr(result.errors[i].message, "window list"));
+	}
+
+	config_result_destroy(&result);
+	printf("  PASS: test_bad_window_list\n");
 }
 
 static void
@@ -1078,6 +1160,24 @@ test_init_empty_value(void)
 	printf("  PASS: test_init_empty_value\n");
 }
 
+/* An empty text setting is a value (no buttons, no pins), not a mistake */
+static void
+test_init_empty_string_value(void)
+{
+	write_file(TEST_INIT,
+		"session.screen0.titlebar.left:\t\n"
+		"session.screen0.systray.pinLeft:\n"
+	);
+
+	struct config_result result;
+	config_result_init(&result);
+	validate_init_file(TEST_INIT, &result);
+	assert(result.count == 0);
+
+	config_result_destroy(&result);
+	printf("  PASS: test_init_empty_string_value\n");
+}
+
 /* ---- Init file: missing colon warning ---- */
 
 static void
@@ -1332,6 +1432,8 @@ main(void)
 	test_invalid_workspace_count();
 	test_invalid_alpha();
 	test_invalid_focus_model();
+	test_input_emulation_validation();
+	test_dpi_validation();
 	test_invalid_placement();
 	test_invalid_bool();
 	test_invalid_int();
@@ -1341,6 +1443,7 @@ main(void)
 	/* Keys file validation */
 	test_valid_keys_file();
 	test_unknown_action();
+	test_bad_window_list();
 	test_missing_action();
 	test_invalid_button_number();
 	test_fluxbox_keys_file();
@@ -1370,6 +1473,7 @@ main(void)
 	test_nonexistent_keys_file();
 	test_nonexistent_style_file();
 	test_init_empty_value();
+	test_init_empty_string_value();
 	test_init_missing_colon();
 	test_style_negative_integer();
 	test_keys_missing_colon();

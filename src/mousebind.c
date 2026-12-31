@@ -451,6 +451,13 @@ wm_keys_check_line(const char *line, char *why, size_t len)
 		snprintf(why, len, "unknown or malformed command '%s'", word);
 		return false;
 	}
+	const char *bad_list = wm_command_bad_window_list(cmd);
+	if (bad_list) {
+		snprintf(why, len, "not a window list such as "
+			"{groups} (workspace=[current]): '%s'", bad_list);
+		wm_command_destroy(cmd);
+		return false;
+	}
 	wm_command_destroy(cmd);
 
 	if (is_mouse_line(rest)) {

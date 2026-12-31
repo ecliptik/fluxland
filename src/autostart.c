@@ -41,6 +41,7 @@ spawn_child(void (*exec_fn)(void *), void *data, const char *wayland_display)
 		sigset_t set;
 		sigemptyset(&set);
 		sigprocmask(SIG_SETMASK, &set, NULL);
+		signal(SIGPIPE, SIG_DFL);	/* as in wm_spawn() */
 
 		pid_t grandchild = fork();
 		if (grandchild < 0) {

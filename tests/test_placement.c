@@ -189,7 +189,7 @@ struct wm_view {
 	struct wm_tab_group *tab_group;
 	struct wl_list tab_link;
 	struct wm_decoration *decoration;
-	bool mapped, docked;
+	bool mapped, docked, minimized;
 	struct wm_view *parent; /* transient-for */
 };
 
@@ -831,6 +831,33 @@ test_row_smart_empty_workspace(void)
 	assert(test_views[0].x == 0);
 	assert(test_views[0].y == 0);
 	printf("  PASS: test_row_smart_empty_workspace\n");
+}
+
+/*
+ * Test: windows that can't be seen don't take up room
+ */
+static void
+test_row_smart_ignores_hidden(void)
+{
+	setup();
+	for (int i = 0; i < 3; i++)
+		add_view_to_server(i);
+	test_views[0].minimized = true;
+	test_views[1].docked = true;
+	test_views[2].mapped = false;
+	init_view(3);
+
+	struct wlr_box area = { 0, 0, 1920, 1080 };
+	assert(overlap_area(&test_server, &test_views[3], 0, 0, 400, 300)
+		== 0);
+	place_row_smart(&test_server, &test_views[3], &area);
+	assert(test_views[3].x == 0);
+	assert(test_views[3].y == 0);
+
+	test_views[0].minimized = false;
+	assert(overlaps_any(&test_server, &test_views[3], 0, 0, 400, 300));
+	test_views[1].docked = false;
+	printf("  PASS: test_row_smart_ignores_hidden\n");
 }
 
 /*
@@ -2195,6 +2222,7 @@ main(void)
 	test_under_mouse_clamp_bottomright();
 	test_under_mouse_window_larger_than_output();
 	test_row_smart_empty_workspace();
+	test_row_smart_ignores_hidden();
 	test_row_smart_finds_gap();
 	test_row_smart_rtl();
 	test_row_smart_btt_only();

@@ -60,6 +60,10 @@ session.screen0.edgeSnapThreshold: 10
 #   UnderMousePlacement  - center new windows under the cursor
 session.screen0.windowPlacement: RowSmartPlacement
 
+# Take the grips (resizing by a bottom corner) from this many pixels
+# outside the window too, whatever the style's handle height
+# session.screen0.gripMargin: 8
+
 # -------------------------------------------------------------------
 # Toolbar
 # -------------------------------------------------------------------
@@ -129,9 +133,11 @@ session.screen0.toolbar.widthPercent: 72
 # non-alphanumeric character replaced by _). See fluxland-init(5).
 
 # session.input.touchpad.tap: true
+# session.input.touchpad.tapFingers: 3
 # session.input.touchpad.naturalScroll: true
 # session.input.touchpad.disableWhileTyping: true
 # session.input.touchpad.clickMethod: clickFinger
+# session.input.touchpad.horizontalScroll: false
 # session.input.pointer.accelProfile: flat
 # session.input.pointer.accelSpeed: 0.0
 # session.input.device.Logitech_USB_Trackball.scrollMethod: button

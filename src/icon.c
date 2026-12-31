@@ -245,7 +245,9 @@ icon_name_for_app_id(const char *app_id)
 			size_t n = strlen(de->d_name);
 			if (n < 9 || strcmp(de->d_name + n - 8, ".desktop") != 0)
 				continue;
-			snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+			if (snprintf(path, sizeof(path), "%s/%s", dir,
+					de->d_name) >= (int)sizeof(path))
+				continue;
 			char stem[256];
 			snprintf(stem, sizeof(stem), "%.*s", (int)(n - 8),
 				de->d_name);

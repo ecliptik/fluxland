@@ -11,13 +11,16 @@
 #include <string.h>
 
 /* Force-enable perf for testing */
+#ifndef WM_PERF_ENABLE
 #define WM_PERF_ENABLE
+#endif
 
 /* Stub wlr_log */
 #ifndef WLR_UTIL_LOG_H
 #define WLR_UTIL_LOG_H
 enum wlr_log_importance { WLR_SILENT, WLR_ERROR, WLR_INFO, WLR_DEBUG };
-#define wlr_log(verb, fmt, ...) ((void)0)
+#define wlr_log(verb, fmt, ...) \
+	do { if (0) printf(fmt, __VA_ARGS__); } while (0)
 #define _wlr_log(verb, fmt, ...) ((void)0)
 #endif
 

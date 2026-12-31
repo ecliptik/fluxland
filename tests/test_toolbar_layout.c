@@ -116,6 +116,7 @@ struct wlr_box {
 
 struct wlr_output {
 	int width, height;
+	const char *name;
 };
 
 struct wlr_scene_output {
@@ -192,6 +193,7 @@ struct _cairo_surface {
 	int width, height;
 	int stride;
 	unsigned char *data;
+	int refs;	/* besides the first */
 };
 
 static cairo_surface_t *
@@ -227,10 +229,18 @@ static unsigned char *cairo_image_surface_get_data(cairo_surface_t *s) {
 	return s ? s->data : NULL;
 }
 
+static cairo_surface_t *
+cairo_surface_reference(cairo_surface_t *surface)
+{
+	if (surface)
+		surface->refs++;
+	return surface;
+}
+
 static void
 cairo_surface_destroy(cairo_surface_t *surface)
 {
-	if (surface) {
+	if (surface && surface->refs-- == 0) {
 		free(surface->data);
 		free(surface);
 	}
@@ -409,6 +419,7 @@ struct wm_config {
 	int iconbar_wheel_mode;
 	char *iconbar_iconified_pattern;
 	int toolbar_on_head;
+	char *toolbar_on_output;
 	bool toolbar_max_over;
 	bool iconbar_use_pixmap;
 };
@@ -474,10 +485,12 @@ struct wm_focus_nav {
 	int slit_index;
 };
 
-struct wm_systray { bool vertical; };
+struct wm_systray { bool vertical; struct wlr_scene_tree *scene_tree; };
 
 struct wm_server {
 	struct wl_list outputs;
+	struct wm_toolbar *toolbar;
+	char *toolbar_output_name;
 	struct wl_list views;
 	struct wl_list workspaces;
 	struct wm_workspace *current_workspace;
@@ -636,14 +649,6 @@ wlr_scene_tree_create(struct wlr_scene_tree *parent)
 	return &g_scene_tree;
 }
 
-static void
-wlr_output_effective_resolution(struct wlr_output *output,
-	int *width, int *height)
-{
-	*width = output->width;
-	*height = output->height;
-}
-
 /* --- output.c stand-ins --- */
 
 static int g_arrange_count;
@@ -662,6 +667,47 @@ wm_output_arrange(struct wm_output *output)
 {
 	(void)output;
 	g_arrange_count++;
+}
+
+static int g_arrange_all_count;
+static void
+wm_output_arrange_all(struct wm_server *server)
+{
+	(void)server;
+	g_arrange_all_count++;
+}
+
+/* Every output of these tests is on, in the order they are listed */
+static int
+wm_output_head_number(struct wm_output *output)
+{
+	return output->wlr_output ? 1 : 0;
+}
+
+static struct wm_output *
+wm_output_head(struct wm_server *server, int head)
+{
+	struct wm_output *output;
+	int n = 1;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (n++ == head)
+			return output;
+	}
+	return NULL;
+}
+
+static struct wm_output *
+wm_output_by_name(struct wm_server *server, const char *name)
+{
+	struct wm_output *output;
+	if (!name || !*name)
+		return NULL;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output && output->wlr_output->name &&
+		    !strcmp(output->wlr_output->name, name))
+			return output;
+	}
+	return NULL;
 }
 
 static struct wm_output *
@@ -789,13 +835,6 @@ wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
 	g_focus_view_count++;
 }
 
-static void
-wm_view_raise(struct wm_view *view)
-{
-	(void)view;
-	g_view_raise_count++;
-}
-
 static int g_minimize_count;
 static void
 wm_view_minimize(struct wm_view *view)
@@ -805,16 +844,18 @@ wm_view_minimize(struct wm_view *view)
 }
 
 static void
-deiconify_view(struct wm_view *view)
+wm_view_present(struct wm_view *view)
 {
-	(void)view;
+	wm_focus_view(view, NULL);
 }
 
 /* --- Window lists (client_pattern.c): the iconbar modes' terms --- */
 
 #include "client_pattern.h"
 void wlr_scene_node_reparent(struct wlr_scene_node *node,
-	struct wlr_scene_tree *parent) { (void)node; (void)parent; }
+	struct wlr_scene_tree *parent) { node->parent = parent; }
+void wlr_scene_node_place_above(struct wlr_scene_node *node,
+	struct wlr_scene_node *sibling) { (void)node; (void)sibling; }
 
 bool
 wm_window_list_parse(const char *args, struct wm_window_list_spec *spec)
@@ -2904,6 +2945,108 @@ test_toolbar_on_second_head(void)
 	printf("  PASS: toolbar_on_second_head\n");
 }
 
+/* SetToolbarOutput (by connector name) and SetToolbarHead (by number): the
+ * toolbar on an output, until it is cleared; no change of toolbar.onhead,
+ * and toolbar.onoutput is used while it is not overridden */
+static void
+test_toolbar_set_head(void)
+{
+	reset_globals();
+	setup_test_server();
+	test_config.toolbar_tools = "iconbar";
+	test_config.toolbar_placement = WM_TOOLBAR_BOTTOM_CENTER;
+	test_config.toolbar_width_percent = 50;
+	test_wlr_output.name = "DP-A";
+
+	struct wm_workspace ws;
+	memset(&ws, 0, sizeof(ws));
+	ws.name = "1";
+	wl_list_insert(&test_server.workspaces, &ws.link);
+	test_server.current_workspace = &ws;
+	test_server.workspace_count = 1;
+
+	struct wlr_output wlr2;
+	memset(&wlr2, 0, sizeof(wlr2));
+	wlr2.width = 1280;
+	wlr2.height = 1024;
+	wlr2.name = "DP-B";
+	struct wm_output out2;
+	memset(&out2, 0, sizeof(out2));
+	out2.wlr_output = &wlr2;
+	out2.lx = 1920;
+	wl_list_insert(test_server.outputs.prev, &out2.link);
+
+	test_config.toolbar_on_head = 1;
+	struct wm_toolbar *toolbar = wm_toolbar_create(&test_server);
+	assert(toolbar != NULL);
+	test_server.toolbar = toolbar;
+	assert(toolbar->x == (1920 - 960) / 2);	/* on DP-A */
+
+	/* By connector name */
+	g_arrange_all_count = 0;
+	assert(wm_toolbar_set_output(&test_server, "DP-B"));
+	assert(toolbar->x == 1920 + (1280 - 640) / 2);
+	assert(g_arrange_all_count == 1);
+	assert(strcmp(test_server.toolbar_output_name, "DP-B") == 0);
+
+	/* It stays through a reconfigure, whatever onhead says */
+	test_config.toolbar_on_head = 1;
+	wm_toolbar_relayout(toolbar);
+	assert(toolbar->x == 1920 + (1280 - 640) / 2);
+
+	/* No such output (or head): nothing changes */
+	assert(!wm_toolbar_set_output(&test_server, "DP-Z"));
+	assert(!wm_toolbar_set_head(&test_server, "9"));
+	/* a head is a number: a name is not one */
+	assert(!wm_toolbar_set_head(&test_server, "DP-A"));
+	assert(strcmp(test_server.toolbar_output_name, "DP-B") == 0);
+	assert(toolbar->x == 1920 + (1280 - 640) / 2);
+
+	/* By head number, as onhead has them */
+	assert(wm_toolbar_set_head(&test_server, "1"));
+	assert(strcmp(test_server.toolbar_output_name, "DP-A") == 0);
+	assert(toolbar->x == (1920 - 960) / 2);
+
+	/* 0 or nothing: onhead's again */
+	test_config.toolbar_on_head = 2;
+	assert(wm_toolbar_set_head(&test_server, "0"));
+	assert(test_server.toolbar_output_name == NULL);
+	assert(toolbar->x == 1920 + (1280 - 640) / 2);
+	assert(wm_toolbar_set_output(&test_server, "DP-A"));
+	assert(wm_toolbar_set_output(&test_server, ""));
+	assert(test_server.toolbar_output_name == NULL);
+
+	/* toolbar.onoutput: that monitor while it is there, over onhead */
+	test_config.toolbar_on_head = 1;
+	test_config.toolbar_on_output = "DP-B";
+	wm_toolbar_relayout(toolbar);
+	assert(toolbar->x == 1920 + (1280 - 640) / 2);
+	test_config.toolbar_on_output = "DP-Z";	/* not connected: onhead */
+	wm_toolbar_relayout(toolbar);
+	assert(toolbar->x == (1920 - 960) / 2);
+	/* an override comes before it */
+	test_config.toolbar_on_output = "DP-B";
+	assert(wm_toolbar_set_output(&test_server, "DP-A"));
+	assert(toolbar->x == (1920 - 960) / 2);
+	assert(wm_toolbar_set_output(&test_server, ""));
+	test_config.toolbar_on_output = NULL;
+
+	/* An output that is gone is not where the toolbar is */
+	assert(wm_toolbar_set_output(&test_server, "DP-A"));
+	wl_list_remove(&test_output.link);
+	assert(toolbar_output(&test_server) == &out2);
+	wl_list_insert(&test_server.outputs, &test_output.link);
+
+	test_server.toolbar = NULL;
+	assert(!wm_toolbar_set_output(&test_server, "DP-A"));
+	free(test_server.toolbar_output_name);
+	test_server.toolbar_output_name = NULL;
+	wm_toolbar_destroy(toolbar);
+	wl_list_remove(&out2.link);
+	wl_list_remove(&ws.link);
+	printf("  PASS: toolbar_set_head\n");
+}
+
 static void
 test_toolbar_reserve(void)
 {
@@ -3313,6 +3456,81 @@ test_iconbar_cache_sees_title_change(void)
 	printf("  PASS: iconbar_cache_sees_title_change\n");
 }
 
+/* One title that has changed is all there is to draw; anything else draws
+ * the whole iconbar */
+static void
+test_iconbar_retitled(void)
+{
+	reset_globals();
+	setup_test_server();
+
+	struct wm_workspace ws1 = {.name = "1", .index = 0};
+	wl_list_init(&ws1.link);
+	test_server.current_workspace = &ws1;
+
+	struct wm_view v[3];
+	for (int i = 0; i < 3; i++) {
+		v[i] = make_test_view(i, "before", &ws1, false);
+		wl_list_insert(test_server.views.prev, &v[i].link);
+	}
+
+	struct wlr_box boxes[3] = {0};
+	struct wm_toolbar_tool tool = {.width = 300, .height = 20};
+	struct wm_toolbar toolbar;
+	memset(&toolbar, 0, sizeof(toolbar));
+	toolbar.server = &test_server;
+	toolbar.iconbar_tool = &tool;
+	toolbar.cached_ws_name_max_width = -1;
+	toolbar.ib_cached_count = -1;
+	set_iconbar_list(&toolbar, "{static groups} (workspace)");
+
+	/* Never drawn */
+	collect_iconbar_entries(&toolbar);
+	assert(toolbar.ib_count == 3);
+	assert(iconbar_retitled(&toolbar) == -1);
+
+	toolbar.ib_surface = cairo_image_surface_create(0, 300, 20);
+	toolbar.ib_boxes = boxes;
+	iconbar_snapshot_cache(&toolbar);
+	assert(iconbar_retitled(&toolbar) == -1);	/* nothing new */
+
+	struct wm_view *second = toolbar.ib_entries[1].view;
+	second->title = "after";
+	assert(iconbar_retitled(&toolbar) == 1);
+	second->title = NULL;
+	assert(iconbar_retitled(&toolbar) == 1);
+
+	/* Another size than it was drawn in */
+	tool.width = 310;
+	assert(iconbar_retitled(&toolbar) == -1);
+	tool.width = 300;
+	assert(iconbar_retitled(&toolbar) == 1);
+
+	/* Two titles, or a title and the focus */
+	toolbar.ib_entries[2].view->title = "after";
+	assert(iconbar_retitled(&toolbar) == -1);
+	toolbar.ib_entries[2].view->title = "before";
+	toolbar.ib_entries[0].focused = !toolbar.ib_entries[0].focused;
+	assert(iconbar_retitled(&toolbar) == -1);
+	toolbar.ib_entries[0].focused = !toolbar.ib_entries[0].focused;
+
+	/* A window less */
+	wl_list_remove(&v[2].link);
+	collect_iconbar_entries(&toolbar);
+	assert(toolbar.ib_count == 2);
+	assert(iconbar_retitled(&toolbar) == -1);
+
+	wl_list_remove(&v[0].link);
+	wl_list_remove(&v[1].link);
+	cairo_surface_destroy(toolbar.ib_surface);
+	for (int i = 0; i < WM_TOOLBAR_ICONBAR_MAX; i++)
+		free(toolbar.ib_cached_titles[i]);
+	free(toolbar.ib_cached_titles);
+	free(toolbar.ib_cached_entries);
+	free(toolbar.ib_entries);
+	printf("  PASS: iconbar_retitled\n");
+}
+
 int
 main(void)
 {
@@ -3384,6 +3602,7 @@ main(void)
 	/* additional coverage */
 	test_collect_iconbar_workspace_icons_mode();
 	test_iconbar_cache_sees_title_change();
+	test_iconbar_retitled();
 	test_compute_tool_layout_custom_clock_fmt();
 	test_compute_tool_layout_bevel_borders();
 	test_button_press_release();
@@ -3395,6 +3614,7 @@ main(void)
 	test_toolbar_render_not_visible();
 	test_get_primary_output_empty();
 	test_toolbar_on_second_head();
+	test_toolbar_set_head();
 	test_toolbar_reserve();
 	test_render_tool_zero_width();
 

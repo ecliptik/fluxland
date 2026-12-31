@@ -17,7 +17,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -30,9 +32,9 @@
 
 #define PATH_MAX_BUF 1024
 
-static char test_base[PATH_MAX_BUF];
+static char test_base[64];
 static bool compositor_failed;
-static char test_runtime[PATH_MAX_BUF];
+static char test_runtime[128];
 static char test_config_home[PATH_MAX_BUF];
 static char test_config_dir[PATH_MAX_BUF];
 static char test_init_file[PATH_MAX_BUF];
@@ -118,6 +120,25 @@ harness_cleanup(void)
 /* Compositor lifecycle                                                */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Does the socket take connections? Its file is there a moment before that,
+ * between the compositor's bind() and listen().
+ */
+static bool
+socket_ready(const char *path)
+{
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	if (strlen(path) >= sizeof(addr.sun_path))
+		return false;
+	strcpy(addr.sun_path, path);
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0)
+		return false;
+	bool ready = connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
+	close(fd);
+	return ready;
+}
+
 static const char *
 wait_for_socket(int timeout_us)
 {
@@ -129,7 +150,7 @@ wait_for_socket(int timeout_us)
 			char path[PATH_MAX_BUF];
 			snprintf(path, sizeof(path), "%s/wayland-%d",
 				 test_runtime, i);
-			if (access(path, F_OK) == 0) {
+			if (socket_ready(path)) {
 				snprintf(socket_name, sizeof(socket_name),
 					 "wayland-%d", i);
 				return socket_name;
@@ -172,12 +193,13 @@ harness_start_compositor(const char **out_socket)
 		setenv("FLUXLAND_CONFIG_DIR", test_config_dir, 1);
 
 		/* Keep the log for diagnosing skips and failures */
-		char log_path[512];
+		char log_path[PATH_MAX_BUF + 32];
 		snprintf(log_path, sizeof(log_path), "%s/compositor.log",
 			test_base);
-		freopen("/dev/null", "w", stdout);
-		if (!freopen(log_path, "w", stderr))
-			freopen("/dev/null", "w", stderr);
+		if (!freopen("/dev/null", "w", stdout) ||
+		    (!freopen(log_path, "w", stderr) &&
+		     !freopen("/dev/null", "w", stderr)))
+			_exit(127);
 
 		execl(compositor_bin, "fluxland", (char *)NULL);
 		_exit(127);

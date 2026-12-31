@@ -174,12 +174,14 @@ struct wlr_xdg_toplevel {
 
 struct wlr_xdg_toplevel_decoration_v1 {
 	struct wlr_xdg_toplevel *toplevel;
+	int requested_mode;
 	struct {
 		struct wl_signal destroy;
 		struct wl_signal request_mode;
 	} events;
 };
 
+#define WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE 1
 #define WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE 2
 
 struct wlr_xdg_decoration_manager_v1 {
@@ -328,6 +330,7 @@ struct wm_config {
 	bool tabs_intitlebar;
 	bool tabs_use_pixmap;
 	int tab_padding;
+	int grip_margin;
 	int tab_width;
 	int tab_placement;
 };
@@ -347,8 +350,27 @@ struct wm_view {
 	struct wm_tab_group *tab_group;
 	struct wl_list tab_link;
 	struct wm_decoration *decoration;
-	bool sticky;
+	bool sticky, fullscreen, maximized;
+	bool no_decoration;
+	int deco_hint;
+	bool motif_buttons_set;
+	uint32_t motif_decor;
 };
+
+/* A window's size hints, as the test sets them */
+struct wm_size_hints {
+	int min_w, min_h, max_w, max_h;
+	int base_w, base_h;
+	int inc_w, inc_h;
+	int min_aspect_x, min_aspect_y, max_aspect_x, max_aspect_y;
+};
+static struct wm_size_hints g_test_hints;
+static void
+wm_view_size_hints(struct wm_view *view, struct wm_size_hints *hints)
+{
+	(void)view;
+	*hints = g_test_hints;
+}
 
 /* --- Server --- */
 
@@ -362,6 +384,12 @@ struct wm_server {
 };
 
 /* --- Stub wlroots functions --- */
+
+static bool wlr_scene_node_coords(struct wlr_scene_node *node, int *lx, int *ly)
+{
+	*lx = *ly = 0;
+	return node->enabled;
+}
 
 static void wlr_buffer_init(struct wlr_buffer *buf,
 	const struct wlr_buffer_impl *impl, int w, int h)
@@ -473,24 +501,38 @@ static void test_xdg_geometry(struct wlr_xdg_surface *surface,
 	box->height = 600;
 }
 
-static uint32_t wlr_xdg_toplevel_set_size(struct wlr_xdg_toplevel *tl,
-	int w, int h)
-{
-	(void)tl; (void)w; (void)h;
-	return 0;
-}
-
 static void wl_signal_add(struct wl_signal *signal, struct wl_listener *listener)
 {
 	(void)signal; (void)listener;
 }
 
 static int g_deco_set_mode_count;
+static int g_deco_last_mode;
 static void wlr_xdg_toplevel_decoration_v1_set_mode(
 	struct wlr_xdg_toplevel_decoration_v1 *deco, int mode)
 {
-	(void)deco; (void)mode;
+	(void)deco;
+	g_deco_last_mode = mode;
 	g_deco_set_mode_count++;
+}
+
+/* The window the decoration is of, and what it was told about it */
+static struct wm_view *g_deco_view;
+static struct wm_view *g_deco_told_view;
+static int g_deco_told_count;
+static bool g_deco_told_client_side;
+static struct wm_view *wm_view_from_surface(struct wm_server *server,
+	struct wlr_surface *surface)
+{
+	(void)server; (void)surface;
+	return g_deco_view;
+}
+static void wm_view_set_client_decorated(struct wm_view *view,
+	bool client_side)
+{
+	g_deco_told_view = view;
+	g_deco_told_client_side = client_side;
+	g_deco_told_count++;
 }
 
 static struct wlr_xdg_decoration_manager_v1 *
@@ -565,7 +607,6 @@ static void cairo_rectangle(cairo_t *cr, double x, double y, double w, double h)
 }
 static void cairo_fill(cairo_t *cr) { (void)cr; }
 static void cairo_set_fill_rule(cairo_t *cr, int rule) { (void)cr; (void)rule; }
-static void cairo_new_sub_path(cairo_t *cr) { (void)cr; }
 static void cairo_save(cairo_t *cr) { (void)cr; }
 static void cairo_restore(cairo_t *cr) { (void)cr; }
 static void cairo_translate(cairo_t *cr, double x, double y) { (void)cr; (void)x; (void)y; }
@@ -586,12 +627,14 @@ wm_render_texture(const struct wm_texture *tex, int w, int h, float scale)
 	return NULL;
 }
 
+static int g_text_max_w;	/* the room of the last text drawn */
 static cairo_surface_t *
 wm_render_text(const char *text, const struct wm_font *font,
 	const struct wm_color *color, int max_w, int *out_w, int *out_h,
 	enum wm_justify justify, float scale)
 {
-	(void)text; (void)font; (void)color; (void)max_w;
+	(void)text; (void)font; (void)color;
+	g_text_max_w = max_w;
 	(void)justify; (void)scale;
 	if (out_w) *out_w = 50;
 	if (out_h) *out_h = 12;
@@ -633,13 +676,6 @@ wm_load_pixmap(const char *path, int width, int height)
 	return NULL;
 }
 
-static void
-wm_render_rounded_rect_path(cairo_t *cr, double x, double y,
-	double w, double h, double r, uint8_t corners)
-{
-	(void)cr; (void)x; (void)y; (void)w; (void)h; (void)r; (void)corners;
-}
-
 /* --- Perf stubs (decoration.c includes perf.h) --- */
 #include "perf.h"
 #ifdef WM_PERF_ENABLE
@@ -656,6 +692,9 @@ void wm_perf_probe_reset(struct wm_perf_probe *probe) {
 	(void)probe;
 }
 #endif
+
+/* --- view.c stub --- */
+void wm_view_place_content(struct wm_view *view) { (void)view; }
 
 /* --- Include decoration.c --- */
 
@@ -933,6 +972,88 @@ test_configure_buttons(void)
 	printf("  PASS: configure_buttons\n");
 }
 
+/*
+ * Buttons a window can't use are left off, as Fluxbox does: a window of one
+ * size has no maximize; one whose Motif decorations name the buttons it
+ * wants has those.
+ */
+static void
+test_configure_buttons_fixed_size_and_motif(void)
+{
+	setup();
+	struct wm_decoration *deco =
+		make_test_decoration(WM_DECOR_NORMAL, 800, 600);
+
+	/* One size: no maximize */
+	deco->fixed_size = true;
+	wm_decoration_configure_buttons(deco, "Stick",
+		"Shade Minimize Maximize Close");
+	assert(deco->buttons_left_count == 1);
+	assert(deco->buttons_right_count == 3);
+	assert(deco->buttons_right[0].type == WM_BUTTON_SHADE);
+	assert(deco->buttons_right[1].type == WM_BUTTON_ICONIFY);
+	assert(deco->buttons_right[2].type == WM_BUTTON_CLOSE);
+
+	/* Resizable again: it is back */
+	deco->fixed_size = false;
+	wm_decoration_configure_buttons(deco, "Stick",
+		"Shade Minimize Maximize Close");
+	assert(deco->buttons_right_count == 4);
+
+	/* Motif's title only: no minimize, no maximize */
+	test_view.motif_buttons_set = true;
+	test_view.motif_decor = 8;
+	wm_decoration_configure_buttons(deco, "Stick",
+		"Shade Minimize Maximize Close");
+	assert(deco->buttons_right_count == 2);
+	assert(deco->buttons_right[0].type == WM_BUTTON_SHADE);
+	assert(deco->buttons_right[1].type == WM_BUTTON_CLOSE);
+
+	/* ...and a title with minimize (32) and maximize (64) */
+	test_view.motif_decor = 8 | 32;
+	wm_decoration_configure_buttons(deco, "Stick",
+		"Shade Minimize Maximize Close");
+	assert(deco->buttons_right_count == 3);
+	assert(deco->buttons_right[1].type == WM_BUTTON_ICONIFY);
+	test_view.motif_decor = 8 | 32 | 64;
+	wm_decoration_configure_buttons(deco, "Stick",
+		"Shade Minimize Maximize Close");
+	assert(deco->buttons_right_count == 4);
+
+	/* Both gone, and a fixed size too: still the others */
+	test_view.motif_decor = 8;
+	deco->fixed_size = true;
+	wm_decoration_configure_buttons(deco, "Minimize Maximize", "Close");
+	assert(deco->buttons_left == NULL && deco->buttons_left_count == 0);
+	assert(deco->buttons_right_count == 1);
+
+	test_view.motif_buttons_set = false;
+	free_test_decoration(deco);
+	printf("  PASS: configure_buttons_fixed_size_and_motif\n");
+}
+
+/* A window of one size: its minimum and maximum the same (and set) */
+static void
+test_view_is_fixed_size(void)
+{
+	setup();
+	memset(&g_test_hints, 0, sizeof(g_test_hints));
+	assert(!view_is_fixed_size(&test_view));		/* none set */
+
+	g_test_hints = (struct wm_size_hints){ .min_w = 400, .min_h = 300,
+		.max_w = 400, .max_h = 300 };
+	assert(view_is_fixed_size(&test_view));
+
+	g_test_hints.max_w = 800;				/* free to widen */
+	assert(!view_is_fixed_size(&test_view));
+	g_test_hints.max_w = 400;
+	g_test_hints.max_h = 0;					/* no maximum */
+	assert(!view_is_fixed_size(&test_view));
+
+	memset(&g_test_hints, 0, sizeof(g_test_hints));
+	printf("  PASS: view_is_fixed_size\n");
+}
+
 static void
 test_configure_buttons_null(void)
 {
@@ -1028,6 +1149,98 @@ test_region_at_titlebar(void)
 
 	free_test_decoration(deco);
 	printf("  PASS: region_at_titlebar\n");
+}
+
+/* session.tabPadding: half at each side of a tab's text */
+static void
+test_tab_padding(void)
+{
+	setup();
+	struct wm_decoration *deco = make_test_decoration(WM_DECOR_NORMAL, 200, 100);
+	test_view.title = "0123456789012345678901234567";	/* 168 pixels */
+	struct wm_view *views[1] = { &test_view }, *v = NULL;
+	cairo_t *cr = NULL;
+	draw_tab_row(cr, deco, &test_style, views, 1, 190, 0, 0, 16, false);
+	assert(g_text_max_w == 186);
+	test_config.tab_padding = 21;
+	draw_tab_row(cr, deco, &test_style, views, 1, 190, 0, 0, 16, false);
+	assert(g_text_max_w == 166);
+
+	/* The tooltip of a title that no longer fits */
+	struct wm_tab_group group = { .active_view = &test_view, .count = 1 };
+	wl_list_init(&group.views);
+	wl_list_insert(&group.views, &test_view.tab_link);
+	test_view.tab_group = &group;
+	test_config.tab_padding = 0;
+	assert(wm_decoration_tooltip_at(deco, 100, 10, &v) == NULL);
+	test_config.tab_padding = 60;
+	assert(wm_decoration_tooltip_at(deco, 100, 10, &v) == test_view.title);
+	test_config.tab_padding = 0;
+	test_view.tab_group = NULL;
+	free_test_decoration(deco);
+	printf("  PASS: tab_padding\n");
+}
+
+/* session.screen0.gripMargin */
+static void
+test_region_at_grip_margin(void)
+{
+	setup();
+	/* The frame is 802 by 630, its handle's row the last 8 */
+	struct wm_decoration *deco = make_test_decoration(WM_DECOR_NORMAL, 800, 600);
+
+	/* Without it, as Fluxbox: the border isn't the grip's */
+	assert(wm_decoration_region_at(deco, 790, 625) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 790, 629) == WM_DECOR_REGION_BORDER_BOTTOM);
+	assert(wm_decoration_region_at(deco, 805, 632) == WM_DECOR_REGION_NONE);
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+
+	test_config.grip_margin = 8;
+	struct wlr_scene_tree tree = {0};
+	tree.node.enabled = true;
+	deco->tree = &tree;
+	/* Outside, below and beside, and the border */
+	assert(wm_decoration_region_at(deco, 805, 632) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 809, 637) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 805, 615) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 790, 629) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 801, 615) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, -5, 632) == WM_DECOR_REGION_GRIP_LEFT);
+	assert(wm_decoration_region_at(deco, 0, 615) == WM_DECOR_REGION_GRIP_LEFT);
+	assert(wm_decoration_in_grip_margin(deco, 805, 632));
+	/* Not in the frame, whose nodes are found by themselves */
+	assert(!wm_decoration_in_grip_margin(deco, 790, 629));
+	/* No further, nor the client, nor the rest of the sides */
+	assert(wm_decoration_region_at(deco, 810, 632) == WM_DECOR_REGION_NONE);
+	assert(wm_decoration_region_at(deco, 805, 638) == WM_DECOR_REGION_NONE);
+	assert(wm_decoration_region_at(deco, 795, 615) == WM_DECOR_REGION_CLIENT);
+	assert(wm_decoration_region_at(deco, 805, 600) == WM_DECOR_REGION_NONE);
+	assert(wm_decoration_region_at(deco, 400, 632) == WM_DECOR_REGION_NONE);
+	assert(wm_decoration_region_at(deco, 400, 629) == WM_DECOR_REGION_BORDER_BOTTOM);
+	assert(wm_decoration_region_at(deco, 801, 300) == WM_DECOR_REGION_BORDER_RIGHT);
+
+	/* A style without a handle */
+	deco->handle_height = 0;
+	assert(wm_decoration_region_at(deco, 805, 625) == WM_DECOR_REGION_GRIP_RIGHT);
+	assert(wm_decoration_region_at(deco, 790, 622) == WM_DECOR_REGION_GRIP_RIGHT);
+	deco->handle_height = 6;
+
+	/* Not a window that can't be, or isn't there */
+	test_view.maximized = true;
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+	test_view.maximized = false;
+	deco->fixed_size = true;
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+	deco->fixed_size = false;
+	deco->shaded = true;
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+	deco->shaded = false;
+	tree.node.enabled = false;
+	assert(!wm_decoration_in_grip_margin(deco, 805, 632));
+
+	deco->tree = NULL;
+	free_test_decoration(deco);
+	printf("  PASS: region_at_grip_margin\n");
 }
 
 /* A tooltip for the label's title only when it doesn't fit (six pixels a
@@ -1891,6 +2104,8 @@ test_decoration_update_null_style(void)
 
 	/* Should not crash */
 	wm_decoration_update(deco, NULL);
+	wm_decoration_update_title(NULL, &test_style);
+	wm_decoration_update_title(deco, NULL);
 
 	wm_decoration_destroy(deco);
 	printf("  PASS: decoration_update_null_style\n");
@@ -2705,11 +2920,17 @@ test_update_round_corners_border_frame(void)
 	assert(deco->border_frame != NULL);
 	assert(deco->border_frame->node.enabled == 1);
 
-	/* Individual border rects should be disabled */
-	assert(deco->border_top->node.enabled == 0);
-	assert(deco->border_bottom->node.enabled == 0);
-	assert(deco->border_left->node.enabled == 0);
-	assert(deco->border_right->node.enabled == 0);
+	/* The corners are images no larger than they need to be, and the
+	 * border rects go between them */
+	assert(deco->border_corners[0]->node.x == 0);
+	assert(deco->border_corners[0]->node.y == 0);
+	assert(deco->border_top->node.enabled == 1);
+	assert(deco->border_top->node.x == CORNER_SIZE);
+	assert(deco->border_left->node.y == CORNER_SIZE);
+	assert(deco->border_corners[3]->node.x == deco->border_top->node.x +
+		deco->border_top->width);
+	assert(deco->border_corners[3]->node.y == deco->border_left->node.y +
+		deco->border_left->height);
 
 	wm_decoration_destroy(deco);
 	test_style.window_round_corners = 0;
@@ -2852,12 +3073,18 @@ test_update_focus_border_enabled(void)
 	assert(deco->focused == true);
 
 	/* Focus border should be enabled (focused + width > 0 + has_titlebar) */
-	assert(deco->focus_border_buf != NULL);
-	assert(deco->focus_border_buf->node.enabled == 1);
+	assert(deco->focus_border != NULL);
+	assert(deco->focus_border->node.enabled == 1);
 
 	/* Position should be at (-fbw, -fbw) = (-3, -3) */
-	assert(deco->focus_border_buf->node.x == -3);
-	assert(deco->focus_border_buf->node.y == -3);
+	assert(deco->focus_border->node.x == -3);
+	assert(deco->focus_border->node.y == -3);
+	/* Four sides, not an image as large as the window */
+	struct wlr_scene_rect **side = deco->focus_border_sides;
+	assert(side[0]->height == 3 && side[1]->height == 3);
+	assert(side[2]->width == 3 && side[3]->width == 3);
+	assert(side[0]->width == side[3]->node.x + 3);
+	assert(side[1]->node.y == side[2]->node.y + side[2]->height);
 
 	wm_decoration_destroy(deco);
 	test_style.window_focus_border_width = 0;
@@ -2878,14 +3105,14 @@ test_update_focus_border_disabled_unfocused(void)
 		&test_style);
 	assert(deco != NULL);
 	assert(deco->focused == true);
-	assert(deco->focus_border_buf->node.enabled == 1);
+	assert(deco->focus_border->node.enabled == 1);
 
 	/* Unfocus the decoration */
 	wm_decoration_set_focused(deco, false, &test_style);
 	assert(deco->focused == false);
 
 	/* Focus border should now be disabled */
-	assert(deco->focus_border_buf->node.enabled == 0);
+	assert(deco->focus_border->node.enabled == 0);
 
 	wm_decoration_destroy(deco);
 	test_style.window_focus_border_width = 0;
@@ -2907,7 +3134,7 @@ test_update_focus_border_disabled_zero_width(void)
 	assert(deco->focused == true);
 
 	/* Focus border should be disabled (width == 0) */
-	assert(deco->focus_border_buf->node.enabled == 0);
+	assert(deco->focus_border->node.enabled == 0);
 
 	wm_decoration_destroy(deco);
 	printf("  PASS: update_focus_border_disabled_zero_width\n");
@@ -3085,26 +3312,26 @@ test_render_label_right_justify(void)
 	printf("  PASS: render_label_right_justify\n");
 }
 
-/* --- render_border_frame direct tests --- */
+/* --- render_border_piece direct tests --- */
 
 static void
-test_render_rounded_border_frame_basic(void)
+test_render_border_piece_basic(void)
 {
 	struct wm_color color = {128, 128, 128, 255};
-	cairo_surface_t *surf = render_border_frame(100, 100, 2, &color);
+	cairo_surface_t *surf = render_border_piece(100, 100, 2, &color, 92, 0, 8, 8);
 	assert(surf != NULL);
-	printf("  PASS: render_border_frame_basic\n");
+	printf("  PASS: render_border_piece_basic\n");
 }
 
 static void
-test_render_rounded_border_frame_invalid(void)
+test_render_border_piece_invalid(void)
 {
 	struct wm_color color = {128, 128, 128, 255};
-	assert(render_border_frame(0, 100, 2, &color) == NULL);
-	assert(render_border_frame(100, 0, 2, &color) == NULL);
-	assert(render_border_frame(100, 100, 0, &color) == NULL);
-	assert(render_border_frame(-1, 100, 2, &color) == NULL);
-	printf("  PASS: render_border_frame_invalid\n");
+	assert(render_border_piece(0, 100, 2, &color, 0, 0, 8, 8) == NULL);
+	assert(render_border_piece(100, 0, 2, &color, 0, 0, 8, 8) == NULL);
+	assert(render_border_piece(100, 100, 0, &color, 0, 0, 8, 8) == NULL);
+	assert(render_border_piece(-1, 100, 2, &color, 0, 0, 8, 8) == NULL);
+	printf("  PASS: render_border_piece_invalid\n");
 }
 
 /* --- set_shaded with scene tree children --- */
@@ -3332,6 +3559,41 @@ test_xdg_decoration_request_mode_handler(void)
 	base.initial_commit = false;
 	handle_xdg_decoration_request_mode(&deco->request_mode, NULL);
 	assert(g_deco_set_mode_count == 2);
+
+	/* No preference, or a wish for ours: server-side */
+	assert(g_deco_last_mode ==
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	wlr_deco.requested_mode =
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	handle_xdg_decoration_request_mode(&deco->request_mode, NULL);
+	assert(g_deco_last_mode ==
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+
+	/* A window that draws its own (Electron's frameless ones: Discord):
+	 * told so, and its window gets none of ours */
+	struct wm_view view;
+	memset(&view, 0, sizeof(view));
+	g_deco_view = &view;
+	g_deco_told_view = NULL;
+	g_deco_told_count = 0;
+	wlr_deco.requested_mode =
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+	handle_xdg_decoration_request_mode(&deco->request_mode, NULL);
+	assert(g_deco_last_mode ==
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+	assert(g_deco_told_count == 1);
+	assert(g_deco_told_view == &view && g_deco_told_client_side);
+
+	/* ...and if it changes its mind, they come back */
+	wlr_deco.requested_mode =
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+	handle_xdg_decoration_request_mode(&deco->request_mode, NULL);
+	assert(g_deco_last_mode ==
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	assert(g_deco_told_count == 2 && !g_deco_told_client_side);
+
+	/* Nothing before the initial commit */
+	g_deco_view = NULL;
 
 	free(deco);
 	printf("  PASS: xdg_decoration_request_mode_handler\n");
@@ -3671,6 +3933,8 @@ main(void)
 
 	/* configure_buttons */
 	test_configure_buttons();
+	test_configure_buttons_fixed_size_and_motif();
+	test_view_is_fixed_size();
 	test_configure_buttons_null();
 
 	/* button_at */
@@ -3681,6 +3945,8 @@ main(void)
 
 	/* region_at */
 	test_region_at_titlebar();
+	test_region_at_grip_margin();
+	test_tab_padding();
 	test_tooltip_at_label();
 	test_region_at_border_top();
 	test_region_at_border_bottom();
@@ -3833,9 +4099,9 @@ main(void)
 	test_render_label_center_justify();
 	test_render_label_right_justify();
 
-	/* render_rounded_border_frame direct */
-	test_render_rounded_border_frame_basic();
-	test_render_rounded_border_frame_invalid();
+	/* render_border_piece direct */
+	test_render_border_piece_basic();
+	test_render_border_piece_invalid();
 
 	/* shade with scene children */
 	test_set_shaded_with_scene_children();

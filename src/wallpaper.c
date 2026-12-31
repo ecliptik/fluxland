@@ -7,14 +7,19 @@
  *
  * Renders wallpaper images (PNG via Cairo) as scene buffers under the
  * background layer.  Each workspace gets its own scene buffer node that
- * is enabled/disabled during workspace switching.
+ * is enabled/disabled during workspace switching; those that look the
+ * same share the image.
  */
 
 #define _GNU_SOURCE
 
 #include <cairo.h>
 #include <drm_fourcc.h>
+#include <stdio.h>
 #include <stdlib.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <sys/stat.h>
 #include <dirent.h>
 #include <string.h>
@@ -27,16 +32,27 @@
 #include "style.h"
 #include "config.h"
 #include "output.h"
+#include "pseudo_transparency.h"
 #include "server.h"
 
-/* Per-workspace wallpaper entry */
+/* A workspace's wallpaper: a buffer for each output; NULL if none */
 struct wm_wp_entry {
-	struct wlr_scene_buffer *scene_buf;
-	struct wlr_buffer *buffer; /* NULL until loaded */
+	struct wlr_scene_tree *tree;
+};
+
+/* A wallpaper drawn at some size, for whoever shows the same one */
+struct wm_wp_image {
+	struct wl_list link; /* wm_wallpaper.images */
+	char *key; /* all that it is drawn from */
+	bool random; /* picked anew on each reload */
+	bool used; /* since the last (re)load */
+	struct wlr_buffer *buffer; /* NULL if it can't be drawn */
 };
 
 struct wm_wallpaper {
 	struct wm_server *server;
+	struct wl_list images; /* wm_wp_image.link */
+	bool drawn; /* some image was, by the last (re)load */
 	struct wlr_scene_tree *tree; /* child of layer_background */
 	struct wm_wp_entry *entries;
 	int entry_count;
@@ -420,10 +436,192 @@ render_style_background(const struct wm_style *style, int width, int height)
 	return surf ? wp_buffer_from_cairo(surf) : NULL;
 }
 
-/* --- Public API --- */
+/* Which file it is, and which version of it */
+static void
+key_file(FILE *f, const char *path)
+{
+	struct stat st;
+	if (!path || stat(path, &st) != 0) {
+		fprintf(f, "%s\n-\n", path ? path : "");
+		return;
+	}
+	fprintf(f, "%s\n%ju %ju %jd %jd.%09ld\n", path,
+		(uintmax_t)st.st_dev, (uintmax_t)st.st_ino,
+		(intmax_t)st.st_size, (intmax_t)st.st_mtim.tv_sec,
+		st.st_mtim.tv_nsec);
+}
 
-struct wm_wallpaper *
-wm_wallpaper_create(struct wm_server *server)
+/* Whether the style asks for a random image of a directory */
+static bool
+style_background_random(const struct wm_style *style)
+{
+	struct stat st;
+	return style->background_pixmap &&
+		strcasestr(style->background, "random") &&
+		stat(style->background_pixmap, &st) == 0 &&
+		S_ISDIR(st.st_mode);
+}
+
+/* All that render_wallpaper() draws from: two with the same key are the
+ * same image.  NULL if out of memory */
+static char *
+wallpaper_key(struct wm_server *server, int i, bool style_bg,
+	int width, int height)
+{
+	struct wm_config *config = server->config;
+	const char *own = i < config->wallpaper_path_count ?
+		config->wallpaper_paths[i] : NULL;
+	char *key = NULL;
+	size_t len = 0;
+	FILE *f = open_memstream(&key, &len);
+	if (!f)
+		return NULL;
+
+	fprintf(f, "%dx%d %d %s\n", width, height,
+		(int)config->wallpaper_mode,
+		config->wallpaper_color ? config->wallpaper_color : "-");
+	key_file(f, own ? own : config->wallpaper);
+	if (style_bg && !own) {
+		const struct wm_style *s = server->style;
+		const struct wm_color *a = &s->background_color;
+		const struct wm_color *b = &s->background_color_to;
+		fprintf(f, "%s\n%d %02x%02x%02x %d %02x%02x%02x %d %d\n",
+			s->background,
+			s->background_has_color, a->r, a->g, a->b,
+			s->background_has_color_to, b->r, b->g, b->b,
+			s->background_mod_x, s->background_mod_y);
+		key_file(f, s->background_pixmap);
+		/* Each workspace picks one of its own */
+		if (style_background_random(s))
+			fprintf(f, "random %d\n", i);
+	}
+	if (fclose(f) != 0) {
+		free(key);
+		return NULL;
+	}
+	return key;
+}
+
+/* Workspace i's wallpaper, for an output of this size */
+static struct wlr_buffer *
+render_wallpaper(struct wm_server *server, int i, bool style_bg,
+	int width, int height)
+{
+	struct wm_config *config = server->config;
+	const char *bg_color = config->wallpaper_color ?
+		config->wallpaper_color : "#000000";
+	const char *own = i < config->wallpaper_path_count ?
+		config->wallpaper_paths[i] : NULL;
+	const char *path = own ? own : config->wallpaper;
+
+	struct wlr_buffer *buf = NULL;
+	if (style_bg && !own)
+		buf = render_style_background(server->style, width, height);
+	if (!buf && path)
+		buf = load_wallpaper(path, config->wallpaper_mode, bg_color,
+			width, height);
+	/* Fall back to solid color if no image */
+	if (!buf && config->wallpaper_color)
+		buf = wp_buffer_from_cairo(
+			render_solid_color(bg_color, width, height));
+	return buf;
+}
+
+static void
+destroy_image(struct wm_wp_image *image)
+{
+	wl_list_remove(&image->link);
+	/* The scene holds on to those it shows */
+	if (image->buffer)
+		wlr_buffer_drop(image->buffer);
+	free(image->key);
+	free(image);
+}
+
+/* Workspace i's wallpaper for an output of this size: one already drawn,
+ * if it is the same.  The wallpaper's, not the caller's to drop */
+static struct wlr_buffer *
+get_wallpaper(struct wm_wallpaper *wp, int i, bool style_bg,
+	int width, int height)
+{
+	char *key = wallpaper_key(wp->server, i, style_bg, width, height);
+	struct wm_wp_image *image;
+	wl_list_for_each(image, &wp->images, link) {
+		if (key && image->key && strcmp(key, image->key) == 0) {
+			free(key);
+			image->used = true;
+			return image->buffer;
+		}
+	}
+
+	image = calloc(1, sizeof(*image));
+	if (!image) {
+		free(key);
+		return NULL;
+	}
+	image->key = key;
+	image->used = true;
+	image->random = style_bg && style_background_random(wp->server->style);
+	image->buffer = render_wallpaper(wp->server, i, style_bg, width,
+		height);
+	wl_list_insert(&wp->images, &image->link);
+	wp->drawn = true;
+	return image->buffer;
+}
+
+/* Put workspace i's wallpaper on each output, in a tree of its own */
+static void
+create_entry(struct wm_wallpaper *wp, int i, bool style_bg,
+	const struct wlr_box *boxes, int box_count)
+{
+	struct wlr_scene_tree *tree = wlr_scene_tree_create(wp->tree);
+	if (!tree)
+		return;
+	for (int k = 0; k < box_count; k++) {
+		const struct wlr_box *box = &boxes[k];
+		struct wlr_buffer *buf = get_wallpaper(wp, i, style_bg,
+			box->width, box->height);
+		struct wlr_scene_buffer *node = buf ?
+			wlr_scene_buffer_create(tree, buf) : NULL;
+		if (node)
+			wlr_scene_node_set_position(&node->node, box->x,
+				box->y);
+	}
+	/* Only show the first workspace's wallpaper */
+	wlr_scene_node_set_enabled(&tree->node, i == 0);
+	wp->entries[i].tree = tree;
+}
+
+/* Take over the images of the wallpaper being replaced */
+static void
+take_images(struct wm_wallpaper *wp, struct wm_wallpaper *old)
+{
+	struct wm_wp_image *image, *tmp;
+	wl_list_for_each_safe(image, tmp, &old->images, link) {
+		/* One that couldn't be drawn is worth another try */
+		if (image->random || !image->buffer)
+			continue;
+		wl_list_remove(&image->link);
+		wl_list_insert(&wp->images, &image->link);
+		image->used = false;
+	}
+}
+
+/* Let go of the images that nothing shows */
+static void
+drop_unused_images(struct wm_wallpaper *wp)
+{
+	struct wm_wp_image *image, *tmp;
+	wl_list_for_each_safe(image, tmp, &wp->images, link) {
+		if (!image->used)
+			destroy_image(image);
+	}
+}
+
+/* The wallpaper as the configuration has it, with the images of the old
+ * one (NULL if none) that are still right */
+static struct wm_wallpaper *
+create_wallpaper(struct wm_server *server, struct wm_wallpaper *old)
 {
 	struct wm_config *config = server->config;
 	if (!config)
@@ -456,6 +654,7 @@ wm_wallpaper_create(struct wm_server *server)
 
 	wp->server = server;
 	wp->active_index = 0;
+	wl_list_init(&wp->images);
 
 	/* Create wallpaper tree under the background layer */
 	wp->tree = wlr_scene_tree_create(server->layer_background);
@@ -473,67 +672,56 @@ wm_wallpaper_create(struct wm_server *server)
 	}
 	wp->entry_count = count;
 
-	/* Get output dimensions for wallpaper rendering */
-	int width = 1920, height = 1080; /* fallback */
+	/* Where the outputs are.  With none yet (starting up) there is
+	 * nothing to draw: the layout changes when one comes */
+	int outputs = wl_list_length(&server->outputs), n = 0;
+	struct wlr_box *boxes = calloc(outputs + 1, sizeof(*boxes));
 	struct wm_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
-		struct wlr_box box;
-		wlr_output_layout_get_box(server->output_layout,
-			output->wlr_output, &box);
-		if (box.width > 0 && box.height > 0) {
-			width = box.width;
-			height = box.height;
+		if (!boxes)
 			break;
-		}
+		wlr_output_layout_get_box(server->output_layout,
+			output->wlr_output, &boxes[n]);
+		if (boxes[n].width > 0 && boxes[n].height > 0)
+			n++;
 	}
 
-	const char *bg_color = config->wallpaper_color ?
-		config->wallpaper_color : "#000000";
-
-	for (int i = 0; i < count; i++) {
-		/* Determine wallpaper source for this workspace */
-		const char *path = NULL;
-		if (i < config->wallpaper_path_count &&
-		    config->wallpaper_paths[i]) {
-			path = config->wallpaper_paths[i];
-		} else if (config->wallpaper) {
-			path = config->wallpaper;
-		}
-
-		struct wlr_buffer *buf = NULL;
-		bool own = i < config->wallpaper_path_count &&
-			config->wallpaper_paths[i];
-		if (style_bg && !own)
-			buf = render_style_background(server->style, width,
-				height);
-		if (!buf && path) {
-			buf = load_wallpaper(path, config->wallpaper_mode,
-				bg_color, width, height);
-		}
-
-		/* Fall back to solid color if no image */
-		if (!buf && config->wallpaper_color) {
-			cairo_surface_t *solid =
-				render_solid_color(bg_color, width, height);
-			if (solid)
-				buf = wp_buffer_from_cairo(solid);
-		}
-
-		if (buf) {
-			wp->entries[i].buffer = buf;
-			wp->entries[i].scene_buf =
-				wlr_scene_buffer_create(wp->tree, buf);
-			if (wp->entries[i].scene_buf) {
-				/* Only show the first workspace's wallpaper */
-				wlr_scene_node_set_enabled(
-					&wp->entries[i].scene_buf->node,
-					i == 0);
-			}
-		}
-	}
+	if (old)
+		take_images(wp, old);
+	for (int i = 0; i < count; i++)
+		create_entry(wp, i, style_bg, boxes, n);
+	free(boxes);
+	/* With no output left (the only monitor unplugged) keep them for
+	 * when it is back */
+	if (n > 0)
+		drop_unused_images(wp);
 
 	wlr_log(WLR_INFO, "wallpaper: initialized %d workspace wallpapers",
 		count);
+	return wp;
+}
+
+/*
+ * Loading and scaling an image takes several times its size.  Once blocks
+ * that large have been freed, glibc takes the next ones from the heap and
+ * keeps them when they are freed too: give them back.
+ */
+static void
+return_memory(void)
+{
+#ifdef __GLIBC__
+	malloc_trim(0);
+#endif
+}
+
+/* --- Public API --- */
+
+struct wm_wallpaper *
+wm_wallpaper_create(struct wm_server *server)
+{
+	struct wm_wallpaper *wp = create_wallpaper(server, NULL);
+	if (wp && wp->drawn)
+		return_memory();
 	return wp;
 }
 
@@ -543,15 +731,15 @@ wm_wallpaper_destroy(struct wm_wallpaper *wp)
 	if (!wp)
 		return;
 
-	for (int i = 0; i < wp->entry_count; i++) {
-		if (wp->entries[i].buffer)
-			wlr_buffer_drop(wp->entries[i].buffer);
-		/* scene_buf is destroyed with the tree */
-	}
 	free(wp->entries);
 
+	/* The entries' trees go with it */
 	if (wp->tree)
 		wlr_scene_node_destroy(&wp->tree->node);
+
+	struct wm_wp_image *image, *tmp;
+	wl_list_for_each_safe(image, tmp, &wp->images, link)
+		destroy_image(image);
 
 	free(wp);
 }
@@ -566,19 +754,21 @@ wm_wallpaper_switch(struct wm_wallpaper *wp, int workspace_index)
 	/* Disable old, enable new */
 	if (wp->active_index >= 0 &&
 	    wp->active_index < wp->entry_count &&
-	    wp->entries[wp->active_index].scene_buf) {
+	    wp->entries[wp->active_index].tree) {
 		wlr_scene_node_set_enabled(
-			&wp->entries[wp->active_index].scene_buf->node,
+			&wp->entries[wp->active_index].tree->node,
 			false);
 	}
 
-	if (wp->entries[workspace_index].scene_buf) {
+	if (wp->entries[workspace_index].tree) {
 		wlr_scene_node_set_enabled(
-			&wp->entries[workspace_index].scene_buf->node,
+			&wp->entries[workspace_index].tree->node,
 			true);
 	}
 
 	wp->active_index = workspace_index;
+	/* Windows that show the desktop behind them show this one */
+	wm_pseudo_update_all(wp->server);
 }
 
 void
@@ -589,15 +779,19 @@ wm_wallpaper_reload(struct wm_wallpaper *wp)
 
 	int active = wp->active_index;
 
-	/* Re-create by destroying and recreating */
+	/* Create it again, with the images that are still right */
 	struct wm_server *server = wp->server;
+	struct wm_wallpaper *new_wp = create_wallpaper(server, wp);
 	wm_wallpaper_destroy(wp);
 
-	struct wm_wallpaper *new_wp = wm_wallpaper_create(server);
 	if (new_wp) {
 		wm_wallpaper_switch(new_wp, active);
 		server->wallpaper = new_wp;
 	} else {
 		server->wallpaper = NULL;
 	}
+	wm_pseudo_update_all(server);
+	/* (The old images are gone only now, that no window shows them) */
+	if (!new_wp || new_wp->drawn)
+		return_memory();
 }

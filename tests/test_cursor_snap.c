@@ -31,6 +31,7 @@
 
 /* wlroots */
 #define WLR_UTIL_LOG_H
+#define WLR_XCURSOR_H
 #define WLR_UTIL_EDGES_H
 #define WLR_UTIL_BOX_H
 #define WLR_TYPES_WLR_SCENE_H
@@ -59,6 +60,7 @@
 
 /* fluxland */
 #define WM_ANIMATION_H
+#define WM_SNAP_PICKER_H
 #define WM_CONFIG_H
 #define WM_CURSOR_H
 #define WM_DECORATION_H
@@ -67,6 +69,8 @@
 #define WM_FRACTIONAL_SCALE_H
 #define WM_GAMMA_CONTROL_H
 #define WM_IDLE_H
+#define WM_INPUT_H
+#define WM_INPUT_CONFIG_H
 #define WM_IPC_H
 #define WM_KEYBIND_H
 #define WM_MOUSEBIND_H
@@ -93,13 +97,13 @@
 #define WM_XWAYLAND_H
 #define WM_DRM_LEASE_H
 #define WM_DRM_SYNCOBJ_H
+#define WM_INPUT_CONFIG_H
 #define WM_INPUT_H
+#define WM_INPUT_CONFIG_H
 #define WM_KEYBOARD_H
 #define WM_LAYER_SHELL_H
 struct wlr_surface;
 struct wm_server;
-static struct wlr_surface *wm_layer_shell_exclusive_surface(struct wm_server *s)
-	{ (void)s; return NULL; }
 static void wm_layer_shell_focus_on_click(struct wm_server *s,
 	struct wlr_surface *surface) { (void)s; (void)surface; }
 #define WM_CURSOR_SNAP_H
@@ -193,12 +197,17 @@ wl_event_loop_add_timer(struct wl_event_loop *loop,
 	return NULL;
 }
 
+static void (*g_idle_func)(void *);
+static void *g_idle_data;
+
 static inline struct wl_event_source *
 wl_event_loop_add_idle(struct wl_event_loop *loop, void (*func)(void *),
 	void *data)
 {
-	(void)loop; (void)func; (void)data;
-	return NULL;
+	(void)loop;
+	g_idle_func = func;
+	g_idle_data = data;
+	return (void *)&g_idle_func;
 }
 
 static inline int
@@ -248,6 +257,7 @@ struct wlr_box {
 enum wlr_scene_node_type {
 	WLR_SCENE_NODE_TREE,
 	WLR_SCENE_NODE_BUFFER,
+	WLR_SCENE_NODE_RECT,
 };
 
 struct wlr_scene_tree;
@@ -501,6 +511,7 @@ struct wlr_relative_pointer_manager_v1;
 
 /* Wayland protocol constants */
 #define WL_POINTER_AXIS_VERTICAL_SCROLL 0
+#define WL_POINTER_AXIS_HORIZONTAL_SCROLL 1
 #define WL_POINTER_AXIS_SOURCE_WHEEL 0
 #define WL_POINTER_BUTTON_STATE_RELEASED 0
 #define WL_POINTER_BUTTON_STATE_PRESSED 1
@@ -567,12 +578,13 @@ enum wm_snap_zone {
 	WM_SNAP_ZONE_NONE = 0,
 	WM_SNAP_ZONE_LEFT_HALF,
 	WM_SNAP_ZONE_RIGHT_HALF,
-	WM_SNAP_ZONE_TOP_HALF,
+	WM_SNAP_ZONE_MAXIMIZE,
 	WM_SNAP_ZONE_BOTTOM_HALF,
 	WM_SNAP_ZONE_TOPLEFT,
 	WM_SNAP_ZONE_TOPRIGHT,
 	WM_SNAP_ZONE_BOTTOMLEFT,
 	WM_SNAP_ZONE_BOTTOMRIGHT,
+	WM_SNAP_ZONE_TILE,
 };
 
 struct wm_config {
@@ -584,9 +596,12 @@ struct wm_config {
 	bool ignore_border;
 	bool tabs_attach_titlebar;
 	bool opaque_resize;
+	int grip_margin;
 	int edge_snap_threshold;
 	bool enable_window_snapping;
+	bool snap_layout_picker;
 	int snap_zone_threshold;
+	int max_pull_threshold;
 	bool workspace_warping;
 	bool workspace_warping_horizontal;
 	bool workspace_warping_vertical;
@@ -773,6 +788,8 @@ struct wm_view {
 	bool maximized_horiz;
 	bool lhalf;
 	bool rhalf;
+	struct wm_tile { bool active; int x, y, w, h; } tile;
+	struct wm_tile snap_return;
 	bool show_decoration;
 	char *title;
 	char *app_id;
@@ -787,6 +804,10 @@ struct wm_view {
 	struct wm_decoration *decoration;
 	int focus_protection;
 	bool ignore_size_hints;
+	int pseudo_rule;
+	struct wlr_scene_tree *pseudo_tree;
+	struct wlr_box pseudo_box;
+	unsigned pseudo_generation;
 	struct wlr_foreign_toplevel_handle_v1 *foreign_toplevel_handle;
 	struct wl_listener foreign_toplevel_request_activate;
 	struct wl_listener foreign_toplevel_request_maximize;
@@ -908,12 +929,16 @@ enum wm_cursor_mode {
 	WM_CURSOR_TABBING,
 };
 
-#define WM_XCURSOR_DEFAULT "left_ptr"
 #define WM_XCURSOR_SIZE 24
 
 struct wm_workspace { int index; };
 
 struct wm_server {
+	int grab_head_x, grab_head_y;
+	double grab_pointer_x, grab_pointer_y;
+	bool grab_pulled;
+	struct wlr_box grab_start;
+	bool grab_start_plain;
 	struct wl_display *wl_display;
 	struct wl_event_loop *wl_event_loop;
 
@@ -993,6 +1018,11 @@ struct wm_server {
 	int snap_zone;
 	struct wlr_box snap_preview_box;
 	struct wlr_scene_buffer *snap_preview;
+	struct wlr_scene_buffer *snap_picker;
+	bool snap_picker_shown;
+	int snap_picker_layout, snap_picker_cell;
+	struct wlr_box snap_picker_usable;
+	int snap_tile[4];
 
 	struct wlr_scene_rect *wireframe_rects[4];
 	bool wireframe_active;
@@ -1004,6 +1034,11 @@ struct wm_server {
 
 	struct wl_event_source *auto_raise_timer;
 	struct wl_event_source *cursor_rebase_idle;
+	struct {
+		struct wl_event_source *idle;
+		int fingers;
+		struct wlr_pointer_button_event press;
+	} held_tap;
 	struct wm_view *auto_raise_view;
 
 	struct wl_list views;
@@ -1066,8 +1101,6 @@ struct wm_server {
 	struct wl_listener cursor_shape_request;
 	void *viewporter;
 	void *single_pixel_buffer_mgr;
-	void *gamma_control_mgr;
-	struct wl_listener gamma_set_gamma;
 	void *presentation;
 
 	struct wm_text_input_relay text_input_relay;
@@ -1131,11 +1164,18 @@ struct wm_server {
 static int g_view_raise_count;
 static int g_focus_view_count;
 static int g_begin_interactive_count;
+static const char *g_xcursor;	/* the last cursor set by name */
+static int g_clear_focus_count;
+static enum wm_decor_region g_region;	/* what a frame says is there */
 static int g_set_position_count;
 static int g_set_size_count;
 static int g_scene_node_destroy_count;
 
 /* --- Stub wlroots functions used by cursor.c --- */
+
+/* What is under the cursor: nothing, unless a test puts something there */
+static struct wlr_scene_node *g_node_at;
+static struct wlr_scene_surface *g_scene_surface;
 
 static struct wlr_scene_node *
 wlr_scene_node_at(struct wlr_scene_node *node, double lx, double ly,
@@ -1144,7 +1184,7 @@ wlr_scene_node_at(struct wlr_scene_node *node, double lx, double ly,
 	(void)node; (void)lx; (void)ly;
 	if (sx) *sx = 0;
 	if (sy) *sy = 0;
-	return NULL;
+	return g_node_at;
 }
 
 static struct wlr_scene_buffer *
@@ -1157,7 +1197,7 @@ static struct wlr_scene_surface *
 wlr_scene_surface_try_from_buffer(struct wlr_scene_buffer *buffer)
 {
 	(void)buffer;
-	return NULL;
+	return g_scene_surface;
 }
 
 static void
@@ -1167,10 +1207,19 @@ wlr_scene_node_set_position(struct wlr_scene_node *node, int x, int y)
 	g_set_position_count++;
 }
 
+static int g_node_place_below_count;
 static void
-wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled)
+wlr_scene_node_reparent(struct wlr_scene_node *node,
+	struct wlr_scene_tree *parent)
 {
-	if (node) node->enabled = enabled;
+	node->parent = parent;
+}
+static void
+wlr_scene_node_place_below(struct wlr_scene_node *node,
+	struct wlr_scene_node *sibling)
+{
+	(void)node; (void)sibling;
+	g_node_place_below_count++;
 }
 
 static void
@@ -1248,7 +1297,15 @@ static void
 wlr_cursor_set_xcursor(struct wlr_cursor *cursor,
 	struct wlr_xcursor_manager *mgr, const char *name)
 {
-	(void)cursor; (void)mgr; (void)name;
+	(void)cursor; (void)mgr;
+	g_xcursor = name;
+}
+
+static const char *
+wlr_xcursor_get_resize_name(uint32_t edges)
+{
+	return edges == (WLR_EDGE_BOTTOM | WLR_EDGE_LEFT) ? "sw-resize" :
+		"se-resize";
 }
 
 static void
@@ -1308,17 +1365,42 @@ wlr_xdg_toplevel_set_size(struct wlr_xdg_toplevel *toplevel,
 }
 
 static void
-wlr_xdg_toplevel_send_close(struct wlr_xdg_toplevel *toplevel)
-{
-	(void)toplevel;
-}
-
-static void
 wlr_seat_pointer_notify_enter(struct wlr_seat *seat,
 	struct wlr_surface *surf, double sx, double sy)
 {
 	(void)seat; (void)surf; (void)sx; (void)sy;
 }
+
+static void wm_view_clear_maximized(struct wm_view *v) { (void)v; }
+static bool
+wm_view_pull_restore(struct wm_view *v, double px, double py, double *gx,
+	double *gy)
+{
+	(void)v; (void)px; (void)py; (void)gx; (void)gy;
+	return false;
+}
+static void
+wm_view_snap_maximize(struct wm_view *v, const struct wlr_box *area,
+	const struct wlr_box *prev, int x, int y)
+{
+	(void)v; (void)area; (void)prev; (void)x; (void)y;
+}
+static int stub_snap_tile_count;
+static int stub_snap_tile_cell[4];
+static struct wlr_box stub_snap_tile_prev;
+static void
+wm_view_snap_tile(struct wm_view *v, const struct wlr_box *area,
+	const int cell[4], const struct wlr_box *prev, int x, int y)
+{
+	(void)v; (void)area; (void)x; (void)y;
+	stub_snap_tile_count++;
+	memcpy(stub_snap_tile_cell, cell, sizeof(stub_snap_tile_cell));
+	if (prev)
+		stub_snap_tile_prev = *prev;
+}
+static void
+wm_view_settle_on_head(struct wm_view *v, int x, int y)
+{ (void)v; (void)x; (void)y; }
 
 static void
 wlr_seat_pointer_notify_motion(struct wlr_seat *seat, uint32_t time,
@@ -1334,11 +1416,14 @@ wlr_seat_pointer_notify_button(struct wlr_seat *seat, uint32_t time,
 	(void)seat; (void)time; (void)button; (void)state;
 }
 
+static int g_axis_notify_count;
+
 static void
 wlr_seat_pointer_notify_axis(struct wlr_seat *seat, uint32_t time,
 	uint32_t orient, double delta, int32_t delta_d,
 	uint32_t src, uint32_t rel_dir)
 {
+	g_axis_notify_count++;
 	(void)seat; (void)time; (void)orient; (void)delta;
 	(void)delta_d; (void)src; (void)rel_dir;
 }
@@ -1347,7 +1432,11 @@ static void
 wlr_seat_pointer_notify_frame(struct wlr_seat *seat) { (void)seat; }
 
 static void
-wlr_seat_pointer_clear_focus(struct wlr_seat *seat) { (void)seat; }
+wlr_seat_pointer_clear_focus(struct wlr_seat *seat)
+{
+	(void)seat;
+	g_clear_focus_count++;
+}
 
 static void
 wlr_seat_touch_notify_down(struct wlr_seat *seat, struct wlr_surface *surf,
@@ -1465,29 +1554,19 @@ void wm_spawn_command(const char *cmd) { (void)cmd; }
 
 static void wm_view_raise(struct wm_view *view)
 	{ (void)view; g_view_raise_count++; }
-static void wm_view_lower(struct wm_view *view)
-	{ (void)view; }
-static void wm_view_toggle_maximize(struct wm_view *view)
-	{ (void)view; }
-static void wm_view_minimize(struct wm_view *view)
-	{ (void)view; }
 static void wm_focus_view(struct wm_view *view, struct wlr_surface *surface)
 	{ (void)view; (void)surface; g_focus_view_count++; }
 static void wm_unfocus_current(struct wm_server *server)
 	{ (void)server; }
-static void wm_view_begin_interactive(struct wm_view *view,
-	enum wm_cursor_mode mode, uint32_t edges)
-	{ (void)view; (void)mode; (void)edges; g_begin_interactive_count++; }
 static void wm_view_get_geometry(struct wm_view *view, struct wlr_box *box)
 	{ (void)view; box->x = 0; box->y = 0;
 	  box->width = 800; box->height = 600; }
-static void wm_view_set_sticky(struct wm_view *view, bool sticky)
-	{ (void)view; (void)sticky; }
 static struct wm_workspace g_workspaces[4] = { {0}, {1}, {2}, {3} };
 static int g_active_ws;
 static int g_take_to_ws = -1, g_send_to_ws = -1, g_switch_to_ws = -1;
+static int g_switch_next_count;
 static void wm_workspace_switch_next(struct wm_server *server)
-	{ (void)server; }
+	{ (void)server; g_switch_next_count++; }
 static void wm_workspace_switch_prev(struct wm_server *server)
 	{ (void)server; }
 static void wm_workspace_switch(struct wm_server *server, int idx)
@@ -1505,7 +1584,13 @@ static struct wm_decor_button *wm_decoration_button_at(
 	{ (void)d; (void)x; (void)y; return NULL; }
 static enum wm_decor_region wm_decoration_region_at(
 	struct wm_decoration *d, double x, double y)
-	{ (void)d; (void)x; (void)y; return WM_DECOR_REGION_NONE; }
+	{ (void)d; (void)x; (void)y; return g_region; }
+static struct wm_decoration *g_in_margin[2];
+static bool wm_decoration_in_grip_margin(struct wm_decoration *d,
+	double x, double y)
+	{ (void)x; (void)y; return d == g_in_margin[0] || d == g_in_margin[1]; }
+static bool wm_decoration_has_titlebar(struct wm_decoration *d)
+	{ (void)d; return true; }
 static int wm_decoration_tab_at(struct wm_decoration *d, double x, double y)
 	{ (void)d; (void)x; (void)y; return -1; }
 static bool wm_decoration_tab_size(struct wm_decoration *d, int *w, int *h)
@@ -1513,8 +1598,6 @@ static bool wm_decoration_tab_size(struct wm_decoration *d, int *w, int *h)
 static void wm_decoration_get_extents(struct wm_decoration *d,
 	int *top, int *bottom, int *left, int *right)
 	{ (void)d; *top = 20; *bottom = 6; *left = *right = 1; }
-static void wm_decoration_set_shaded(struct wm_decoration *d, bool s,
-	struct wm_style *st) { (void)d; (void)s; (void)st; }
 static void wm_decoration_set_pressed(struct wm_decoration *d,
 	struct wm_decor_button *b, struct wm_style *st)
 	{ (void)d; (void)b; (void)st; }
@@ -1528,18 +1611,15 @@ static void wm_idle_notify_activity(struct wm_server *server)
 	{ (void)server; }
 static void wm_toolbar_notify_pointer_motion(struct wm_toolbar *tb,
 	double x, double y) { (void)tb; (void)x; (void)y; }
+static void wm_slit_notify_pointer_motion(struct wm_slit *slit,
+	double x, double y) { (void)slit; (void)x; (void)y; }
+static int g_toolbar_scroll_count;
 static bool wm_toolbar_handle_scroll(struct wm_toolbar *tb, double x,
 	double y, double delta) { (void)tb; (void)x; (void)y; (void)delta;
-	return false; }
+	g_toolbar_scroll_count++; return true; }
 static bool wm_toolbar_handle_button(struct wm_toolbar *tb, double x,
 	double y, uint32_t button) { (void)tb; (void)x; (void)y;
 	(void)button; return false; }
-/* dialog.h */
-static bool wm_dialog_handle_button(struct wm_server *s, double x, double y,
-	bool p) { (void)s; (void)x; (void)y; (void)p; return false; }
-static bool wm_dialog_is_open(struct wm_server *s) { (void)s; return false; }
-static bool wm_dialog_handle_motion(struct wm_server *s, double x, double y)
-	{ (void)s; (void)x; (void)y; return false; }
 static void wm_menu_show_slit_menu(struct wm_server *s, int x, int y)
 	{ (void)s; (void)x; (void)y; }
 static bool wm_toolbar_handle_release(struct wm_toolbar *tb, double x,
@@ -1550,13 +1630,8 @@ static bool wm_menu_handle_motion(struct wm_server *s, double x, double y)
 static bool wm_menu_handle_button(struct wm_server *s, double x, double y,
 	uint32_t btn, bool p) { (void)s; (void)x; (void)y; (void)btn;
 	(void)p; return false; }
-static void wm_menu_show_root(struct wm_server *s, int x, int y)
-	{ (void)s; (void)x; (void)y; }
-static void wm_menu_show_window(struct wm_server *s, int x, int y)
-	{ (void)s; (void)x; (void)y; }
 static void wm_menu_show_window_list(struct wm_server *s, int x, int y)
 	{ (void)s; (void)x; (void)y; }
-static void wm_menu_hide_all(struct wm_server *s) { (void)s; }
 static struct wm_mousebind *mousebind_find(struct wl_list *bindings,
 	uint32_t ctx, enum wm_mouse_event event,
 	uint32_t button, uint32_t mods)
@@ -1565,8 +1640,10 @@ static struct wm_mousebind *mousebind_find(struct wl_list *bindings,
 static bool mousebind_has_move(struct wl_list *bindings, uint32_t ctx,
 	uint32_t button, uint32_t mods)
 	{ (void)bindings; (void)ctx; (void)button; (void)mods; return false; }
+/* Whether the pointer is in the toolbar's rectangle */
+static bool g_toolbar_contains;
 static bool wm_toolbar_contains(struct wm_toolbar *tb, double x, double y)
-	{ (void)tb; (void)x; (void)y; return false; }
+	{ (void)tb; (void)x; (void)y; return g_toolbar_contains; }
 static void wm_toolbar_set_hovered(struct wm_toolbar *tb, bool h)
 	{ (void)tb; (void)h; }
 static void wm_tooltip_update(struct wm_server *s) { (void)s; }
@@ -1597,13 +1674,12 @@ static struct wm_tab_group *wm_tab_group_create(struct wm_view *v)
 	{ (void)v; return NULL; }
 static void wm_tab_group_add(struct wm_tab_group *g,
 	struct wm_view *v) { (void)g; (void)v; }
-static void wm_tab_group_remove(struct wm_view *v) { (void)v; }
+static struct wm_view *wm_tab_group_remove(struct wm_view *v)
+	{ (void)v; return NULL; }
 static void wm_tab_group_move_right(struct wm_tab_group *g,
 	struct wm_view *v) { (void)g; (void)v; }
 static void wm_tab_group_move_left(struct wm_tab_group *g,
 	struct wm_view *v) { (void)g; (void)v; }
-static void wm_view_activate_tab(struct wm_view *v, int idx)
-	{ (void)v; (void)idx; }
 static cairo_surface_t *wm_render_text(const char *text,
 	const struct wm_font *f, const struct wm_color *c,
 	int max_w, int *ow, int *oh, enum wm_justify j, float sc)
@@ -1615,14 +1691,7 @@ static cairo_surface_t *wm_render_text(const char *text,
 		*oh = 0;
 	return NULL;
 }
-static bool safe_atoi(const char *s, int *out)
-	{ if (!s || !*s) return false; char *end;
-	  long val = strtol(s, &end, 10);
-	  if (end == s || *end != '\0') return false;
-	  *out = (int)val; return true; }
 
-static int wm_systray_get_width(struct wm_systray *systray)
-	{ (void)systray; return 0; }
 static bool wm_systray_handle_click(struct wm_systray *systray,
 	double x, double y, uint32_t button)
 	{ (void)systray; (void)x; (void)y; (void)button; return false; }
@@ -1630,7 +1699,6 @@ static bool wm_systray_handle_click(struct wm_systray *systray,
 #ifdef closefrom
 #undef closefrom
 #endif
-static void closefrom(int fd) { (void)fd; }
 
 /* --- Include cursor source files directly --- */
 
@@ -1638,6 +1706,55 @@ static void closefrom(int fd) { (void)fd; }
 #define VIEW_STUB_SET_SIZE
 #define VIEW_STUB_SET_FRAME_BOX
 #include "view_backend_stubs.c"
+
+/* The layout picker has its own tests (test_snap_picker.c) */
+struct wm_snap_picker_geom { struct wlr_box panel; int count; };
+static bool wm_snap_picker_geometry(const struct wm_config *c,
+	const struct wlr_box *u, struct wm_snap_picker_geom *g)
+{ (void)c; (void)u; (void)g; return false; }
+static bool wm_snap_picker_hit(const struct wm_snap_picker_geom *g,
+	const struct wm_config *c, double x, double y, int *l, int *k)
+{ (void)g; (void)c; (void)x; (void)y; (void)l; (void)k; return false; }
+static bool wm_snap_picker_contains(const struct wm_snap_picker_geom *g,
+	const struct wlr_box *u, double x, double y)
+{ (void)g; (void)u; (void)x; (void)y; return false; }
+static void wm_snap_picker_target(const struct wm_config *c,
+	const struct wlr_box *u, int l, int k, int out[4], struct wlr_box *b)
+{ (void)c; (void)u; (void)l; (void)k; (void)out; (void)b; }
+static void snap_picker_show(struct wm_server *s, const struct wlr_box *u,
+	int l, int c) { (void)s; (void)u; (void)l; (void)c; }
+static void snap_picker_destroy(struct wm_server *s) { (void)s; }
+
+/* --- input.c: horizontalScroll of the device --- */
+static bool g_horizontal_scroll = true;
+
+static bool
+wm_input_horizontal_scroll(struct wm_server *server,
+	struct wlr_input_device *device)
+{
+	(void)server; (void)device;
+	return g_horizontal_scroll;
+}
+
+/* --- input.c, input_config.c: tapFingers of the device --- */
+static int g_tap_dropped;	/* the fingers of the taps left out */
+static bool g_is_tap;
+
+static int
+wm_input_tap_dropped(struct wm_server *server,
+	struct wlr_input_device *device, uint32_t button)
+{
+	(void)server; (void)device;
+	return button == 0x110 ? g_tap_dropped : 0;
+}
+
+static bool
+wm_input_is_tap(int fingers, uint32_t press, uint32_t release, uint32_t now)
+{
+	(void)press; (void)release; (void)now;
+	assert(fingers == g_tap_dropped);
+	return g_is_tap;
+}
 
 #include "pixel_buffer.c"
 #include "cursor_snap.c"
@@ -1680,6 +1797,10 @@ wm_execute_action_on(struct wm_server *server, int action,
 	return true;
 }
 
+/* cursor.h, blocked above */
+void wm_cursor_rebase(struct wm_server *server);
+void wm_cursor_show_grab(struct wm_server *server);
+
 #include "cursor_actions.c"
 #include "cursor.c"
 
@@ -1703,6 +1824,9 @@ reset_globals(void)
 {
 	g_view_raise_count = 0;
 	g_focus_view_count = 0;
+	g_xcursor = NULL;
+	g_clear_focus_count = 0;
+	g_region = WM_DECOR_REGION_NONE;
 	g_begin_interactive_count = 0;
 	g_set_position_count = 0;
 	g_set_size_count = 0;
@@ -1853,7 +1977,7 @@ test_snap_zone_detect_edges(void)
 	test_cursor.x = 960;
 	test_cursor.y = 3;
 	assert(snap_zone_detect(&test_server, &usable) ==
-		WM_SNAP_ZONE_TOP_HALF);
+		WM_SNAP_ZONE_MAXIMIZE);
 
 	/* Bottom edge */
 	test_cursor.x = 960;
@@ -2138,14 +2262,10 @@ test_snap_zone_geometry_odd_dimensions(void)
 	assert(right.width == 961);
 	assert(left.width + right.width == usable.width);
 
-	struct wlr_box top = snap_zone_geometry(WM_SNAP_ZONE_TOP_HALF,
-		&usable);
 	struct wlr_box bottom = snap_zone_geometry(WM_SNAP_ZONE_BOTTOM_HALF,
 		&usable);
 
-	assert(top.height == 540);
 	assert(bottom.height == 541);
-	assert(top.height + bottom.height == usable.height);
 
 	printf("  PASS: snap_zone_geometry_odd_dimensions\n");
 }
@@ -2174,10 +2294,11 @@ test_snap_zone_geometry_top_bottom(void)
 	struct wlr_box usable = { .x = 0, .y = 0,
 		.width = 1920, .height = 1080 };
 
-	struct wlr_box top = snap_zone_geometry(WM_SNAP_ZONE_TOP_HALF,
+	/* The top edge maximizes: the whole usable area */
+	struct wlr_box top = snap_zone_geometry(WM_SNAP_ZONE_MAXIMIZE,
 		&usable);
 	assert(top.x == 0 && top.y == 0);
-	assert(top.width == 1920 && top.height == 540);
+	assert(top.width == 1920 && top.height == 1080);
 
 	struct wlr_box bottom = snap_zone_geometry(WM_SNAP_ZONE_BOTTOM_HALF,
 		&usable);
@@ -3071,6 +3192,71 @@ test_handle_cursor_button_press(void)
 }
 
 /*
+ * tapFingers: a press and release that are a tap left out never get
+ * anywhere; any other press is only kept till what comes next.
+ */
+static void
+test_handle_cursor_button_tap(void)
+{
+	setup_with_cursor_init();
+	struct wlr_pointer ptr = {0};
+	struct wlr_pointer_button_event press = {
+		.pointer = &ptr, .time_msec = 3000, .button = 0x110,
+		.state = WL_POINTER_BUTTON_STATE_PRESSED,
+	}, release = press;
+	release.time_msec = 3090;
+	release.state = WL_POINTER_BUTTON_STATE_RELEASED;
+	struct wl_listener *button = &test_server.cursor_button;
+	struct wm_mouse_state *ms = &test_server.mouse_state;
+	test_server.wl_event_loop = (void *)&ptr;
+	test_cursor.x = 500;
+	test_cursor.y = 400;
+	reset_globals();
+	g_tap_dropped = 1;
+
+	/* A tap */
+	g_is_tap = true;
+	button->notify(button, &press);
+	assert(!ms->button_pressed && test_server.held_tap.idle);
+	button->notify(button, &release);
+	assert(ms->pressed_button == 0 && !test_server.held_tap.idle);
+
+	/* The button: nothing else comes with the press */
+	button->notify(button, &press);
+	assert(!ms->button_pressed);
+	g_idle_func(g_idle_data);
+	assert(ms->button_pressed && ms->pressed_button == 0x110);
+	assert(!test_server.held_tap.idle);
+	button->notify(button, &release);
+	assert(!ms->button_pressed);
+
+	/* A motion after the press finds it done */
+	struct wlr_pointer_motion_event motion = {
+		.pointer = &ptr, .time_msec = 3010, .delta_x = 1 };
+	button->notify(button, &press);
+	test_server.cursor_motion.notify(&test_server.cursor_motion, &motion);
+	assert(ms->button_pressed && !test_server.held_tap.idle);
+	button->notify(button, &release);
+	assert(!ms->button_pressed);
+
+	/* A click that came together, but isn't a tap */
+	g_is_tap = false;
+	ms->pressed_button = 0;
+	button->notify(button, &press);
+	button->notify(button, &release);
+	assert(ms->pressed_button == 0x110 && !ms->button_pressed);
+	assert(!test_server.held_tap.idle);
+
+	/* Taps that click aren't held */
+	g_tap_dropped = 0;
+	button->notify(button, &press);
+	assert(ms->button_pressed);
+	test_server.wl_event_loop = NULL;
+	teardown_cursor_init();
+	printf("  PASS: handle_cursor_button_tap\n");
+}
+
+/*
  * Test 66: handle_cursor_button release clears mouse state.
  */
 static void
@@ -3157,6 +3343,65 @@ test_handle_cursor_axis(void)
 	printf("  PASS: handle_cursor_axis\n");
 }
 
+/* Over the toolbar: it takes the wheel, unless the screen is locked */
+static void
+test_handle_cursor_axis_locked(void)
+{
+	setup_with_cursor_init();
+	struct wlr_pointer ptr = {0};
+	struct wlr_pointer_axis_event event = {
+		.pointer = &ptr,
+		.time_msec = 5000,
+		.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL,
+		.delta = 15.0,
+	};
+	g_toolbar_contains = true;
+	g_toolbar_scroll_count = 0;
+	g_axis_notify_count = 0;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_toolbar_scroll_count == 1 && g_axis_notify_count == 0);
+
+	test_server.session_lock.locked = true;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_toolbar_scroll_count == 1 && g_axis_notify_count == 1);
+
+	test_server.session_lock.locked = false;
+	g_toolbar_contains = false;
+	teardown_cursor_init();
+	printf("  PASS: handle_cursor_axis_locked\n");
+}
+
+/* horizontalScroll: false drops sideways scrolling, and only that */
+static void
+test_handle_cursor_axis_horizontal_off(void)
+{
+	setup_with_cursor_init();
+	struct wlr_pointer ptr = {0};
+	struct wlr_pointer_axis_event event = {
+		.pointer = &ptr,
+		.time_msec = 5000,
+		.orientation = WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+		.delta = 15.0,
+		.source = 1, /* finger */
+	};
+
+	g_axis_notify_count = 0;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_axis_notify_count == 1);
+
+	g_horizontal_scroll = false;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_axis_notify_count == 1);
+
+	event.orientation = WL_POINTER_AXIS_VERTICAL_SCROLL;
+	test_server.cursor_axis.notify(&test_server.cursor_axis, &event);
+	assert(g_axis_notify_count == 2);
+
+	g_horizontal_scroll = true;
+	teardown_cursor_init();
+	printf("  PASS: handle_cursor_axis_horizontal_off\n");
+}
+
 /*
  * Test 69: handle_cursor_frame forwards frame event.
  */
@@ -3231,6 +3476,38 @@ test_handle_touch_cancel(void)
 	/* No touch points in list, no crash */
 	teardown_cursor_init();
 	printf("  PASS: handle_touch_cancel\n");
+}
+
+/* The workspace swipe: not on the lock screen */
+static void
+test_handle_swipe_locked(void)
+{
+	setup_with_cursor_init();
+	struct wm_config *saved = test_server.config, config = {0};
+	config.gesture_workspace_switch = true;
+	config.gesture_workspace_fingers = 3;
+	config.gesture_swipe_threshold = 100.0;
+	test_server.config = &config;
+	struct wlr_pointer_swipe_begin_event begin = { .fingers = 3 };
+	struct wlr_pointer_swipe_update_event update = { .dx = 150.0 };
+	struct wlr_pointer_swipe_end_event end = {0};
+
+	for (int locked = 0; locked < 2; locked++) {
+		g_switch_next_count = 0;
+		test_server.session_lock.locked = locked;
+		test_server.cursor_swipe_begin.notify(
+			&test_server.cursor_swipe_begin, &begin);
+		test_server.cursor_swipe_update.notify(
+			&test_server.cursor_swipe_update, &update);
+		test_server.cursor_swipe_end.notify(
+			&test_server.cursor_swipe_end, &end);
+		assert(g_switch_next_count == (locked ? 0 : 1));
+	}
+
+	test_server.session_lock.locked = false;
+	test_server.config = saved;
+	teardown_cursor_init();
+	printf("  PASS: handle_swipe_locked\n");
 }
 
 /*
@@ -3336,8 +3613,119 @@ test_handle_button_release_ends_move(void)
 	/* Interactive mode should be cleared */
 	assert(test_server.cursor_mode == WM_CURSOR_PASSTHROUGH);
 	assert(test_server.grabbed_view == NULL);
+	/* The client under it is entered again, to set its cursor */
+	assert(g_clear_focus_count == 1);
 	teardown_cursor_init();
 	printf("  PASS: handle_button_release_ends_move\n");
+}
+
+/* gripMargin: the grip of the window on top, unless something is over it */
+static void
+test_view_at_grip_margin(void)
+{
+	setup();
+	/* scene > layer > a, b (over a); scene > panel (over the layer) */
+	struct wlr_scene_tree *scene = &test_server.scene->tree;
+	struct wlr_scene_tree layer = {0}, a_tree = {0}, b_tree = {0};
+	struct wlr_scene_tree panel = {0};
+	wl_list_init(&scene->children);
+	wl_list_init(&layer.children);
+	layer.node.parent = panel.node.parent = scene;
+	a_tree.node.parent = b_tree.node.parent = &layer;
+	wl_list_insert(scene->children.prev, &layer.node.link);
+	wl_list_insert(scene->children.prev, &panel.node.link);
+	wl_list_insert(layer.children.prev, &a_tree.node.link);
+	wl_list_insert(layer.children.prev, &b_tree.node.link);
+	struct wm_decoration da = {0}, db = {0};
+	struct wm_view a = { .server = &test_server, .decoration = &da,
+		.scene_tree = &a_tree };
+	struct wm_view b = { .server = &test_server, .decoration = &db,
+		.scene_tree = &b_tree };
+	a_tree.node.data = &a;
+	b_tree.node.data = &b;
+	wl_list_insert(&test_server.views, &a.link);
+	wl_list_insert(&test_server.views, &b.link);
+	struct wlr_scene_buffer in_a = {0}, in_b = {0}, in_panel = {0};
+	in_a.node.type = in_b.node.type = in_panel.node.type =
+		WLR_SCENE_NODE_RECT;
+	in_a.node.parent = &a_tree;
+	in_b.node.parent = &b_tree;
+	in_panel.node.parent = &panel;
+
+	struct wlr_surface *surface = NULL;
+	double sx, sy;
+#define AT() view_at(&test_server, 10, 10, &surface, &sx, &sy)
+	g_in_margin[0] = &da;
+	g_node_at = NULL;
+	assert(AT() == NULL);		/* off */
+	test_config.grip_margin = 8;
+	assert(AT() == &a);		/* over the desktop */
+	g_node_at = &in_b.node;
+	assert(AT() == &b);		/* b covers it */
+	g_node_at = &in_panel.node;
+	assert(AT() == NULL);		/* so does the panel */
+	g_in_margin[0] = &db;
+	g_node_at = &in_a.node;
+	assert(AT() == &b);		/* b's, over a */
+	g_in_margin[1] = &da;
+	g_node_at = NULL;
+	assert(AT() == &b);		/* both: the one on top */
+	wl_list_remove(&a.link);
+	wl_list_insert(&test_server.views, &a.link);
+	assert(AT() == &b);
+#undef AT
+	g_in_margin[0] = g_in_margin[1] = NULL;
+	wl_list_remove(&a.link);
+	wl_list_remove(&b.link);
+	printf("  PASS: view_at_grip_margin\n");
+}
+
+/* The cursor over a frame: a corner on the grips, else the arrow; the
+ * client's own over its surface */
+static void
+test_cursor_image(void)
+{
+	setup();
+	struct wm_decoration deco = {0};
+	struct wm_view view = {0};
+	view.server = &test_server;
+	view.decoration = &deco;
+
+	g_region = WM_DECOR_REGION_GRIP_RIGHT;
+	show_cursor_over(&test_server, &view, NULL);
+	assert(strcmp(g_xcursor, "se-resize") == 0);
+	g_region = WM_DECOR_REGION_GRIP_LEFT;
+	show_cursor_over(&test_server, &view, NULL);
+	assert(strcmp(g_xcursor, "sw-resize") == 0);
+	g_region = WM_DECOR_REGION_TITLEBAR;
+	show_cursor_over(&test_server, &view, NULL);
+	assert(strcmp(g_xcursor, "default") == 0);
+	g_xcursor = NULL;
+	show_cursor_over(&test_server, NULL, NULL);
+	assert(strcmp(g_xcursor, "default") == 0);
+
+	/* Entering a surface: the arrow, until its client says; moving on
+	 * it leaves the client's alone */
+	struct wlr_surface surface = {0};
+	g_xcursor = NULL;
+	show_cursor_over(&test_server, &view, &surface);
+	assert(strcmp(g_xcursor, "default") == 0);
+	test_seat.pointer_state.focused_surface = &surface;
+	g_xcursor = NULL;
+	show_cursor_over(&test_server, &view, &surface);
+	assert(g_xcursor == NULL);
+	test_seat.pointer_state.focused_surface = NULL;
+
+	test_server.cursor_mode = WM_CURSOR_MOVE;
+	wm_cursor_show_grab(&test_server);
+	assert(strcmp(g_xcursor, "all-scroll") == 0);
+	test_server.cursor_mode = WM_CURSOR_RESIZE;
+	test_server.resize_edges = WLR_EDGE_BOTTOM | WLR_EDGE_LEFT;
+	wm_cursor_show_grab(&test_server);
+	assert(strcmp(g_xcursor, "sw-resize") == 0);
+	test_server.cursor_mode = WM_CURSOR_PASSTHROUGH;
+	g_region = WM_DECOR_REGION_NONE;
+	printf("  PASS: cursor_image\n");
 }
 
 /*
@@ -3409,6 +3797,9 @@ test_handle_button_release_snap_zone(void)
 	test_server.grabbed_view = &view;
 	test_server.snap_zone = WM_SNAP_ZONE_LEFT_HALF;
 	test_server.snap_preview_box = (struct wlr_box){0, 0, 960, 1080};
+	test_server.grab_start_plain = true;
+	test_server.grab_start = (struct wlr_box){30, 40, 300, 200};
+	stub_snap_tile_count = 0;
 
 	struct wlr_pointer ptr = {0};
 	struct wlr_pointer_button_event event = {
@@ -3422,11 +3813,13 @@ test_handle_button_release_snap_zone(void)
 	test_server.cursor_button.notify(
 		&test_server.cursor_button, &event);
 
-	/* Snap geometry should be applied */
-	assert(view.x == 0);
-	assert(view.y == 0);
-	assert(toplevel.width == 960);
-	assert(toplevel.height == 1080);
+	/* The zone is a cell of the head, and what it is restored to is what
+	 * the drag began with, not where it took the window */
+	assert(stub_snap_tile_count == 1);
+	assert(stub_snap_tile_cell[0] == 0 && stub_snap_tile_cell[1] == 0);
+	assert(stub_snap_tile_cell[2] == 500 && stub_snap_tile_cell[3] == 1000);
+	assert(stub_snap_tile_prev.x == 30 && stub_snap_tile_prev.y == 40);
+	assert(stub_snap_tile_prev.width == 300);
 	assert(test_server.cursor_mode == WM_CURSOR_PASSTHROUGH);
 	assert(test_server.snap_zone == WM_SNAP_ZONE_NONE);
 	teardown_cursor_init();
@@ -3447,6 +3840,87 @@ test_get_cursor_context_desktop(void)
 	assert(ctx == (WM_MOUSE_CTX_GLOBAL | WM_MOUSE_CTX_DESKTOP));
 	assert(view == NULL);
 	printf("  PASS: get_cursor_context_desktop\n");
+}
+
+/*
+ * A surface that belongs to no managed window (an X11 popup menu, an xdg
+ * popup, a layer-shell panel) is the application's: no desktop binding
+ * (OnDesktop Mouse1 :HideMenus) is for it.  A buffer that is no surface (the
+ * wallpaper) is still the desktop.
+ */
+static void
+test_get_cursor_context_popup_surface(void)
+{
+	setup();
+	test_cursor.x = 500;
+	test_cursor.y = 400;
+
+	struct wlr_surface popup = {0};
+	struct wlr_scene_buffer buffer = {0};
+	buffer.node.type = WLR_SCENE_NODE_BUFFER;
+	struct wlr_scene_surface scene_surface = { .surface = &popup };
+	g_node_at = &buffer.node;
+	g_scene_surface = &scene_surface;
+
+	struct wm_view *view = (void *)&buffer;
+	uint32_t ctx = get_cursor_context(&test_server, &view);
+	assert(ctx == 0);
+	assert(view == NULL);
+
+	/* a buffer of no surface: the desktop */
+	g_scene_surface = NULL;
+	view = NULL;
+	ctx = get_cursor_context(&test_server, &view);
+	assert(ctx == (WM_MOUSE_CTX_GLOBAL | WM_MOUSE_CTX_DESKTOP));
+
+	g_node_at = NULL;
+	printf("  PASS: get_cursor_context_popup_surface\n");
+}
+
+/*
+ * The toolbar (and its tray, tooltips and wheel) is not under the pointer
+ * when a fullscreen window is drawn over it: that window's clicks are its.
+ */
+static void
+test_pointer_on_toolbar_not_under_fullscreen(void)
+{
+	setup();
+	g_toolbar_contains = true;
+
+	/* Nothing over it, or the toolbar's own node: it is */
+	g_node_at = NULL;
+	assert(wm_pointer_on_toolbar(&test_server, 10, 10));
+	struct wlr_scene_tree own_tree = {0};
+	struct wlr_scene_buffer own = {0};
+	own.node.type = WLR_SCENE_NODE_BUFFER;
+	own.node.parent = &own_tree;
+	g_node_at = &own.node;
+	assert(wm_pointer_on_toolbar(&test_server, 10, 10));
+
+	/* A window over it: only a fullscreen one covers it */
+	struct wm_view view = {0};
+	view.server = &test_server;
+	wl_list_insert(&test_server.views, &view.link);
+	struct wlr_scene_tree tree = {0};
+	tree.node.data = &view;
+	struct wlr_scene_buffer buffer = {0};
+	buffer.node.type = WLR_SCENE_NODE_BUFFER;
+	buffer.node.parent = &tree;
+	g_node_at = &buffer.node;
+
+	view.fullscreen = false;
+	assert(wm_pointer_on_toolbar(&test_server, 10, 10));
+	view.fullscreen = true;
+	assert(!wm_pointer_on_toolbar(&test_server, 10, 10));
+
+	/* Outside the toolbar's rectangle it never is */
+	view.fullscreen = false;
+	g_toolbar_contains = false;
+	assert(!wm_pointer_on_toolbar(&test_server, 10, 10));
+
+	wl_list_remove(&view.link);
+	g_node_at = NULL;
+	printf("  PASS: pointer_on_toolbar_not_under_fullscreen\n");
 }
 
 /*
@@ -3696,6 +4170,9 @@ test_handle_button_release_snap_saves_geometry(void)
 	test_server.grabbed_view = &view;
 	test_server.snap_zone = WM_SNAP_ZONE_RIGHT_HALF;
 	test_server.snap_preview_box = (struct wlr_box){960, 0, 960, 1080};
+	test_server.grab_start_plain = true;
+	test_server.grab_start = (struct wlr_box){100, 150, 800, 600};
+	stub_snap_tile_count = 0;
 
 	struct wlr_pointer ptr = {0};
 	struct wlr_pointer_button_event event = {
@@ -3713,9 +4190,10 @@ test_handle_button_release_snap_saves_geometry(void)
 	assert(view.saved_geometry.y == 150);
 	assert(view.saved_geometry.width == 800);
 	assert(view.saved_geometry.height == 600);
-	/* View now at snap position */
-	assert(view.x == 960);
-	assert(view.y == 0);
+	/* It is tiled to the right half, with that to go back to */
+	assert(stub_snap_tile_count == 1);
+	assert(stub_snap_tile_cell[0] == 500 && stub_snap_tile_cell[2] == 500);
+	assert(stub_snap_tile_prev.x == 100 && stub_snap_tile_prev.width == 800);
 	teardown_cursor_init();
 	printf("  PASS: handle_button_release_snap_saves_geometry\n");
 }
@@ -3988,17 +4466,23 @@ main(void)
 	test_handle_cursor_motion();
 	test_handle_cursor_motion_absolute();
 	test_handle_cursor_button_press();
+	test_handle_cursor_button_tap();
 	test_handle_cursor_button_release();
 	test_handle_cursor_button_locked();
 	test_handle_cursor_button_double_click();
 	test_handle_cursor_axis();
+	test_handle_cursor_axis_locked();
+	test_handle_cursor_axis_horizontal_off();
 	test_handle_cursor_frame();
 	test_handle_touch_events();
 	test_handle_touch_cancel();
+	test_handle_swipe_locked();
 	test_handle_gesture_events();
 
 	/* button release with interactive modes */
 	test_handle_button_release_ends_move();
+	test_cursor_image();
+	test_view_at_grip_margin();
 	test_handle_button_release_wireframe_resize();
 	test_handle_button_release_wireframe_move();
 	test_handle_button_release_snap_zone();
@@ -4008,6 +4492,8 @@ main(void)
 	test_get_cursor_context_desktop();
 	test_get_cursor_context_slit();
 	test_get_cursor_context_slit_hidden();
+	test_get_cursor_context_popup_surface();
+	test_pointer_on_toolbar_not_under_fullscreen();
 	test_get_cursor_context_slit_outside();
 
 	/* passthrough motion tests */

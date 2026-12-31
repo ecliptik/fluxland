@@ -41,8 +41,13 @@ int wm_measure_text_width(const char *text, const struct wm_font *f,
 	{ (void)f; (void)s;
 	  return text ? (int)(strlen(text) * 7) : 0; }
 void wm_slit_relayout(struct wm_slit *slit) { (void)slit; }
+/* A tray icon's menu entry (systray_menu.c): nothing is listening */
+void wm_systray_menu_activate(struct wm_server *server, const char *spec)
+	{ (void)server; (void)spec; }
 void wm_cut_corners(cairo_surface_t *s, int x, int y, int w, int h,
 	uint8_t c) { (void)s; (void)x; (void)y; (void)w; (void)h; (void)c; }
+bool wm_corner_cut_at(int w, int h, uint8_t c, int x, int y)
+	{ (void)w; (void)h; (void)c; (void)x; (void)y; return false; }
 int config_set_resource(struct wm_config *c, const char *k, const char *v)
 	{ (void)c; (void)k; (void)v; return 0; }
 int wm_font_height(const struct wm_font *f, float s)
@@ -57,6 +62,8 @@ int style_load(struct wm_style *s, const char *p)
 	{ (void)s; (void)p; return 0; }
 void wm_view_set_sticky(struct wm_view *v, bool s)
 	{ (void)v; (void)s; }
+void wm_view_present(struct wm_view *v)
+	{ (void)v; }
 void wm_view_raise(struct wm_view *v)
 	{ (void)v; }
 void wm_workspace_switch(struct wm_server *s, int i)
@@ -66,6 +73,8 @@ struct wm_workspace *wm_workspace_get_active(struct wm_server *s)
 void wm_foreign_toplevel_set_minimized(struct wm_view *v, bool m)
 	{ (void)v; (void)m; }
 void wm_spawn_command(const char *cmd) { (void)cmd; }
+void wm_json_escape(char *dst, size_t size, const char *src)
+	{ snprintf(dst, size, "%s", src ? src : ""); }
 void wm_focus_view(struct wm_view *v, struct wlr_surface *s)
 	{ (void)v; (void)s; }
 int wm_rules_remember_window(struct wm_view *v, const char *p)

@@ -13,33 +13,19 @@
 #include <wlr/util/log.h>
 
 #include "decoration.h"
+#include "foreign_toplevel.h"
 #include "server.h"
 #include "tabgroup.h"
 #include "view.h"
+#include "view_geometry.h"
 
-/*
- * Synchronize a view's position and size to match the group's active
- * view.  Used when adding a view to a group or when the group is
- * resized/moved.
- */
+/* The tab takes the group's frame as the current one has it */
 static void
 sync_view_to_group(struct wm_tab_group *group, struct wm_view *view)
 {
 	struct wm_view *active = group->active_view;
-	if (!active || active == view) {
-		return;
-	}
-
-	/* Match position */
-	view->x = active->x;
-	view->y = active->y;
-	wlr_scene_node_set_position(&view->scene_tree->node,
-		view->x, view->y);
-
-	/* Match size */
-	struct wlr_box geo;
-	wm_view_content_geometry(active, &geo);
-	wm_view_set_size(view, geo.width, geo.height);
+	if (active && active != view)
+		wm_view_adopt_state(view, active);
 }
 
 /*
@@ -71,6 +57,12 @@ set_view_surface_visible(struct wm_view *view, bool visible)
 	 * we simply toggle the entire view scene tree.  The decoration
 	 * engineer will refine this during integration.
 	 */
+	/* Hidden by the group, not minimized; or shown */
+	if (view->minimized) {
+		view->minimized = false;
+		wm_foreign_toplevel_set_minimized(view, false);
+		wm_view_set_minimized_state(view, false);
+	}
 	wlr_scene_node_set_enabled(&view->scene_tree->node, visible);
 }
 
@@ -152,17 +144,31 @@ wm_tab_group_add(struct wm_tab_group *group, struct wm_view *view)
 		view->title ? view->title : "(untitled)", group->count);
 }
 
-void
+struct wm_view *
 wm_tab_group_remove(struct wm_view *view)
 {
 	assert(view);
 
 	struct wm_tab_group *group = view->tab_group;
 	if (!group) {
-		return;
+		return NULL;
 	}
 
-	bool was_active = (group->active_view == view);
+	/* The next tab takes the place of the current one, as it is:
+	 * minimized, or out of view on another output's workspace too */
+	struct wm_view *heir = NULL;
+	if (group->active_view == view && group->count > 1) {
+		struct wl_list *link = group->views.next;
+		if (link == &view->tab_link)
+			link = link->next;
+		heir = wl_container_of(link, heir, tab_link);
+		sync_view_to_group(group, heir);
+	}
+	/* One from the back leaves the frame as it is now */
+	if (view->mapped)
+		sync_view_to_group(group, view);
+	bool minimized = view->minimized;
+	bool shown = view->scene_tree->node.enabled && !minimized;
 
 	/* Unlink from the group */
 	wl_list_remove(&view->tab_link);
@@ -170,28 +176,31 @@ wm_tab_group_remove(struct wm_view *view)
 	view->tab_group = NULL;
 	group->count--;
 
-	/* Make the detached view visible */
-	set_view_surface_visible(view, true);
-
-	/* Offset the detached view slightly so it doesn't overlap exactly */
-	view->x += 20;
-	view->y += 20;
-	wlr_scene_node_set_position(&view->scene_tree->node,
-		view->x, view->y);
+	/* Make the detached view visible, slightly offset so it doesn't
+	 * overlap exactly -- unless it leaves because it was unmapped */
+	if (view->mapped) {
+		set_view_surface_visible(view, true);
+		/* (A maximized one fills the screen, as it does) */
+		if (!view->maximized && !view->fullscreen)
+			wm_view_move(view, view->x + 20, view->y + 20);
+	}
 
 	if (group->count == 0) {
 		/* Group is now empty, destroy it */
 		group->active_view = NULL;
 		wm_tab_group_destroy(group);
-		return;
+		return NULL;
 	}
 
-	if (was_active) {
-		/* Activate the next view in the list */
-		struct wm_view *next = wl_container_of(
-			group->views.next, next, tab_link);
-		group->active_view = next;
-		set_view_surface_visible(next, true);
+	if (heir) {
+		group->active_view = heir;
+		set_view_surface_visible(heir, shown);
+		if (minimized) {
+			heir->minimized = true;
+			heir->iconify_seq = view->iconify_seq;
+			wm_foreign_toplevel_set_minimized(heir, true);
+			wm_view_set_minimized_state(heir, true);
+		}
 	}
 
 	/* If only one view remains, dissolve the group */
@@ -201,7 +210,6 @@ wm_tab_group_remove(struct wm_view *view)
 		wl_list_remove(&last->tab_link);
 		wl_list_init(&last->tab_link);
 		last->tab_group = NULL;
-		set_view_surface_visible(last, true);
 		/* Update decoration (removes external tab bar) */
 		if (last->decoration && last->server->style) {
 			wm_decoration_update(last->decoration,
@@ -209,7 +217,7 @@ wm_tab_group_remove(struct wm_view *view)
 		}
 		free(group);
 		wlr_log(WLR_DEBUG, "%s", "dissolved single-view tab group");
-		return;
+		return heir;
 	}
 
 	/* Update active view's decoration */
@@ -221,6 +229,7 @@ wm_tab_group_remove(struct wm_view *view)
 
 	wlr_log(WLR_DEBUG, "removed view from tab group (count=%d)",
 		group->count);
+	return heir;
 }
 
 void
@@ -312,12 +321,8 @@ wm_tab_group_move_right(struct wm_tab_group *group, struct wm_view *view)
 
 	struct wl_list *next_link = view->tab_link.next;
 
-	/* Wrap: if at end, move to beginning */
-	if (next_link == &group->views) {
-		next_link = group->views.next;
-	}
-
-	/* Swap by removing and reinserting after the next element */
+	/* Swap by removing and reinserting after the next element. At the
+	 * end that is the list's head: it becomes the first */
 	wl_list_remove(&view->tab_link);
 	wl_list_insert(next_link, &view->tab_link);
 
@@ -338,12 +343,8 @@ wm_tab_group_move_left(struct wm_tab_group *group, struct wm_view *view)
 
 	struct wl_list *prev_link = view->tab_link.prev;
 
-	/* Wrap: if at beginning, move to end */
-	if (prev_link == &group->views) {
-		prev_link = group->views.prev;
-	}
-
-	/* Swap by removing and reinserting before the previous element */
+	/* Swap by removing and reinserting before the previous element. At
+	 * the beginning that is the list's head: it becomes the last */
 	wl_list_remove(&view->tab_link);
 	wl_list_insert(prev_link->prev, &view->tab_link);
 

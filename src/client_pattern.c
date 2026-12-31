@@ -356,6 +356,28 @@ wm_client_pattern_destroy(struct wm_client_pattern *pattern)
 	free(pattern);
 }
 
+/*
+ * "!! FBCV13 !!": fluxbox-update_configs puts it after the window lists
+ * it converted, for the user to check. Fluxbox reads no further than the
+ * pattern, so configurations keep it for years.
+ */
+static bool
+is_update_marker(const char *p)
+{
+	static const char start[] = "!! FBCV";
+	if (strncmp(p, start, sizeof(start) - 1) != 0)
+		return false;
+	p += sizeof(start) - 1;
+	while (isdigit((unsigned char)*p))
+		p++;
+	if (strncmp(p, " !!", 3) != 0)
+		return false;
+	p += 3;
+	while (isspace((unsigned char)*p))
+		p++;
+	return *p == '\0';
+}
+
 bool
 wm_window_list_parse(const char *args, struct wm_window_list_spec *spec)
 {
@@ -391,11 +413,17 @@ wm_window_list_parse(const char *args, struct wm_window_list_spec *spec)
 			p++;
 	}
 
-	if (*p == '\0')
+	if (*p == '\0' || is_update_marker(p))
 		return true;
 
 	if (*p == '(') {
-		spec->pattern = wm_client_pattern_parse(p, NULL);
+		const char *rest;
+		spec->pattern = wm_client_pattern_parse(p, &rest);
+		if (spec->pattern && *rest != '\0' &&
+		    !is_update_marker(rest)) {
+			wm_client_pattern_destroy(spec->pattern);
+			spec->pattern = NULL;
+		}
 		return spec->pattern != NULL;
 	}
 

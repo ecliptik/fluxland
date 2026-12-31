@@ -21,6 +21,7 @@
 #include "animation.h"
 #include "client_pattern.h"
 #include "tabgroup.h"
+#include "tray_grant.h"
 #include "atspi_bridge.h"
 #include "config.h"
 #include "decoration.h"
@@ -37,6 +38,7 @@
 #include "mousebind.h"
 #include "view.h"
 #include "view_focus.h"
+#include "xwayland.h"
 #include "workspace.h"
 
 /* --- Focus Management --- */
@@ -58,6 +60,35 @@ modal_child(struct wm_view *view, int depth)
 	return NULL;
 }
 
+/*
+ * The workspace whose trees a window is in. A sticky one goes from workspace
+ * to workspace with the current one, to be stacked among its windows; it
+ * waits outside of them (NULL) while they slide. With a workspace for each
+ * output there is no one it is with: it stays outside too.
+ */
+static struct wm_workspace *
+home_workspace(struct wm_view *view)
+{
+	struct wm_server *server = view->server;
+	if (!view->sticky)
+		return view->workspace;
+	if (server->ws_transition || (server->config &&
+	    server->config->workspace_mode == WM_WORKSPACE_PER_OUTPUT))
+		return NULL;
+	return server->current_workspace;
+}
+
+/* Raise a view's node in its tree; a fullscreen one over everything else in
+ * the overlay too */
+static void
+raise_node(struct wm_view *view)
+{
+	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	struct wm_workspace *ws = home_workspace(view);
+	if (view->fullscreen && ws)
+		wlr_scene_node_raise_to_top(&ws->fullscreen_tree->node);
+}
+
 static void
 focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 {
@@ -72,6 +103,12 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 		view = modal;
 		surface = NULL;
 	}
+	/* It is fading out to be minimized: it comes back instead */
+	if (view->minimized && view->animation &&
+	    view->scene_tree->node.enabled) {
+		wm_view_unminimize(view);
+		return;
+	}
 	struct wm_server *server = view->server;
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *prev_surface =
@@ -80,7 +117,10 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 	/* Callers may pass NULL for "the view's own surface" */
 	if (!surface)
 		surface = wm_view_surface(view);
-	if (prev_surface == surface) {
+	/* (Two windows with no surface, an internal one, are told apart by
+	 * which has the focus) */
+	if (prev_surface == surface &&
+	    (surface || server->focused_view == view)) {
 		server->focus_user_initiated = false;
 		return;
 	}
@@ -91,9 +131,13 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 		wm_view_set_urgent(view, false);
 
 	/* Deactivate the previously focused toplevel */
-	if (prev_surface) {
-		struct wm_view *prev_view =
-			wm_view_from_surface(server, prev_surface);
+	if (prev_surface || server->focused_view) {
+		struct wm_view *prev_view = prev_surface ?
+			wm_view_from_surface(server, prev_surface) : NULL;
+		/* The keyboard is on no window (a lock surface, a layer
+		 * surface): the active one is still the last focused */
+		if (!prev_view)
+			prev_view = server->focused_view;
 		if (prev_view && prev_view != view)
 			wm_view_set_activated(prev_view, false);
 		/* Update decoration on previously focused view */
@@ -117,7 +161,8 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 		wl_list_insert(&server->views, &view->link);
 
 		/* Raise in the scene graph */
-		wlr_scene_node_raise_to_top(&view->scene_tree->node);
+		raise_node(view);
+		wm_xwayland_view_raised(view);
 	}
 
 	/* Focus order stays frozen while NextWindow cycling is active */
@@ -183,33 +228,42 @@ focus_view(struct wm_view *view, struct wlr_surface *surface, bool raise)
 	/* Apply focus opacity to newly focused view */
 	wm_view_set_opacity(view, view->focus_alpha);
 
-	/* Send keyboard focus -- unless a layer surface (a lock dialog,
-	 * a launcher) holds it exclusively */
+	/* Send keyboard focus -- unless the session is locked (the lock
+	 * surface has it, and what is typed is a password; the window gets
+	 * it when unlocked), or a layer surface (a launcher) holds it
+	 * exclusively */
+	bool locked = wm_session_is_locked(server);
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
-	if (!wm_layer_shell_exclusive_surface(server)) {
+	if (!locked && !wm_layer_shell_exclusive_surface(server)) {
 		/* With no keyboard yet too: the focus is the window's, and
 		 * a keyboard plugged in later types into it (wlroots sends
 		 * it the enter); the input method relay looks it up */
-		if (keyboard)
-			wlr_seat_keyboard_notify_enter(seat,
-				wm_view_surface(view), keyboard->keycodes,
-				keyboard->num_keycodes, &keyboard->modifiers);
+		struct wlr_surface *ksurface = wm_view_surface(view);
+		if (!ksurface)	/* an internal window types by itself */
+			wlr_seat_keyboard_notify_clear_focus(seat);
+		else if (keyboard)
+			wlr_seat_keyboard_notify_enter(seat, ksurface,
+				keyboard->keycodes, keyboard->num_keycodes,
+				&keyboard->modifiers);
 		else
-			wlr_seat_keyboard_notify_enter(seat,
-				wm_view_surface(view), NULL, 0, NULL);
+			wlr_seat_keyboard_notify_enter(seat, ksurface, NULL,
+				0, NULL);
 	}
 
-	/* Notify text input relay of focus change for IME */
-	wm_text_input_focus_change(server,
-		wm_view_surface(view));
+	if (!locked) {
+		/* Notify text input relay of focus change for IME */
+		wm_text_input_focus_change(server,
+			wm_view_surface(view));
 
-	/* Update pointer constraint for the newly focused surface */
-	wm_protocols_update_pointer_constraint(server,
-		wm_view_surface(view));
+		/* Update pointer constraint for the newly focused surface */
+		wm_protocols_update_pointer_constraint(server,
+			wm_view_surface(view));
 
-	/* Update keyboard shortcuts inhibitor for the newly focused surface */
-	wm_protocols_update_kb_shortcuts_inhibitor(server,
-		wm_view_surface(view));
+		/* Update keyboard shortcuts inhibitor for the newly focused
+		 * surface */
+		wm_protocols_update_kb_shortcuts_inhibitor(server,
+			wm_view_surface(view));
+	}
 
 	/* Update toolbar icon bar to reflect focus change */
 	wm_toolbar_update_iconbar(server->toolbar);
@@ -259,7 +313,9 @@ wm_unfocus_current(struct wm_server *server)
 	/* Deactivate keyboard shortcuts inhibitor when unfocusing */
 	wm_protocols_update_kb_shortcuts_inhibitor(server, NULL);
 	server->focused_view = NULL;
-	wlr_seat_keyboard_notify_clear_focus(server->seat);
+	/* The lock surface keeps the keyboard */
+	if (!wm_session_is_locked(server))
+		wlr_seat_keyboard_notify_clear_focus(server->seat);
 	if (was_focused && was_focused->mapped)
 		wm_cursor_run_event(server, WM_MOUSE_CTX_WINDOW,
 			WM_MOUSE_FOCUS_OUT, was_focused);
@@ -285,7 +341,8 @@ wm_focus_fallback(struct wm_server *server, struct wm_view *except)
 	/* Most recently focused; ties keep stacking (list) order */
 	wl_list_for_each(v, &server->views, link) {
 		/* Disabled scene node: unmapped or minimized */
-		if (v == except || !v->scene_tree->node.enabled)
+		if (v == except || v->minimized ||
+		    !v->scene_tree->node.enabled)
 			continue;
 		if (v->workspace != ws && !v->sticky)
 			continue;
@@ -302,36 +359,44 @@ wm_focus_fallback(struct wm_server *server, struct wm_view *except)
 		wm_unfocus_current(server);
 }
 
+/* A window that is on the screen now, and takes the focus */
+static bool
+can_focus_here(struct wm_view *view)
+{
+	return view->mapped && !view->docked && !view->focus_hidden &&
+		!view->minimized && view->scene_tree->node.enabled &&
+		(view->sticky || view->workspace ==
+			wm_workspace_get_active(view->server));
+}
+
 void
 wm_focus_next_view(struct wm_server *server)
 {
-	if (wl_list_length(&server->views) < 2) {
-		return;
-	}
-
 	/* The last entry in the list is the bottom of the stack */
-	struct wm_view *next = wl_container_of(
-		server->views.prev, next, link);
-	wm_focus_view(next, wm_view_surface(next));
+	struct wm_view *view, *next = NULL;
+	wl_list_for_each(view, &server->views, link) {
+		if (view != server->focused_view && can_focus_here(view))
+			next = view;
+	}
+	if (next)
+		wm_focus_view(next, wm_view_surface(next));
 }
 
 void
 wm_focus_prev_view(struct wm_server *server)
 {
-	if (wl_list_length(&server->views) < 2) {
-		return;
+	/* The current view is at the front: the one under it */
+	struct wm_view *view, *prev = NULL;
+	int n = 0;
+	wl_list_for_each(view, &server->views, link) {
+		if (!can_focus_here(view))
+			continue;
+		prev = view;
+		if (++n == 2)
+			break;
 	}
-
-	/* The current top view is at the front. Focus the second view
-	 * (one position down) by moving the bottom view to the top. */
-	struct wm_view *current = wl_container_of(
-		server->views.next, current, link);
-	struct wm_view *second = wl_container_of(
-		current->link.next, second, link);
-	if (&second->link == &server->views) {
-		return; /* only one view */
-	}
-	wm_focus_view(second, wm_view_surface(second));
+	if (prev && prev != server->focused_view)
+		wm_focus_view(prev, wm_view_surface(prev));
 }
 
 void
@@ -339,7 +404,8 @@ wm_view_raise(struct wm_view *view)
 {
 	wl_list_remove(&view->link);
 	wl_list_insert(&view->server->views, &view->link);
-	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	raise_node(view);
+	wm_xwayland_view_raised(view);
 	wm_cursor_rebase(view->server);
 }
 
@@ -369,6 +435,60 @@ get_layer_tree(struct wm_server *server, enum wm_view_layer layer)
 	}
 }
 
+static struct wlr_scene_tree *
+home_tree(struct wm_view *view)
+{
+	struct wm_server *server = view->server;
+	struct wm_workspace *ws = home_workspace(view);
+	if (view->fullscreen)
+		return ws ? ws->fullscreen_tree : server->layer_overlay;
+	if (ws)
+		return ws->layer_trees[view->layer];
+	if (view->sticky && view->layer == WM_LAYER_NORMAL)
+		return server->sticky_tree;
+	return get_layer_tree(server, view->layer);
+}
+
+void
+wm_view_rehome(struct wm_view *view)
+{
+	/* A docked one is in the slit's */
+	if (view->docked)
+		return;
+	struct wlr_scene_tree *home = home_tree(view);
+	if (view->scene_tree->node.parent == home)
+		return;
+	wlr_scene_node_reparent(&view->scene_tree->node, home);
+	raise_node(view);
+}
+
+void
+wm_view_rehome_sticky(struct wm_server *server)
+{
+	struct wm_view *view;
+	bool any = false;
+	wl_list_for_each(view, &server->views, link) {
+		if (view->sticky && !view->docked) {
+			wm_view_rehome(view);
+			any = true;
+		}
+	}
+	if (!any)
+		return;
+	/* The list has the stacking order: from the bottom up, each over
+	 * the ones before */
+	for (struct wl_list *pos = server->views.prev; pos != &server->views;
+	     pos = pos->prev) {
+		view = wl_container_of(pos, view, link);
+		if (view->docked || (!view->sticky &&
+		    view->workspace != server->current_workspace))
+			continue;
+		wlr_scene_node_raise_to_top(&view->scene_tree->node);
+		if (view->sticky)
+			wm_xwayland_view_raised(view);
+	}
+}
+
 void
 wm_view_set_layer(struct wm_view *view, enum wm_view_layer layer)
 {
@@ -381,22 +501,9 @@ wm_view_set_layer(struct wm_view *view, enum wm_view_layer layer)
 
 	view->layer = layer;
 
-	struct wlr_scene_tree *target;
-	if (layer == WM_LAYER_NORMAL) {
-		/* Normal layer: reparent to workspace or sticky tree */
-		if (view->sticky) {
-			target = view->server->sticky_tree;
-		} else if (view->workspace) {
-			target = view->workspace->tree;
-		} else {
-			target = view->server->view_layer_normal;
-		}
-	} else {
-		target = get_layer_tree(view->server, layer);
-	}
-
-	wlr_scene_node_reparent(&view->scene_tree->node, target);
+	wm_view_rehome(view);
 	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	wm_xwayland_view_raised(view);
 }
 
 void
@@ -470,6 +577,13 @@ wm_focus_update_for_cursor(struct wm_server *server,
 void
 deiconify_view(struct wm_view *view)
 {
+	/* A window behind another tab is shown in its place */
+	if (view->tab_group && view->tab_group->active_view != view)
+		wm_tab_group_activate(view->tab_group, view);
+	/* Ends hidden, when it is being minimized */
+	if (view->minimized && view->animation)
+		wm_animation_cancel(view->animation);
+	view->minimized = false;
 	wlr_scene_node_set_enabled(&view->scene_tree->node, true);
 	wm_foreign_toplevel_set_minimized(view, false);
 	wm_view_set_minimized_state(view, false);
@@ -542,6 +656,83 @@ modifiers_held(struct wm_server *server)
 	/* Lock modifiers don't count as "held" */
 	return (wlr_keyboard_get_modifiers(kb) &
 		~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2)) != 0;
+}
+
+/* The modifiers held, not counting the locks */
+static uint32_t
+held_modifiers(struct wm_server *server)
+{
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
+	if (!kb)
+		return 0;
+	return wlr_keyboard_get_modifiers(kb) &
+		~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
+}
+
+void
+wm_snap_step_minimized(struct wm_view *view)
+{
+	struct wm_server *server = view->server;
+	uint32_t mods = held_modifiers(server);
+	/* Nothing held, nothing to undo it while */
+	server->snap_step.view = mods ? view : NULL;
+	server->snap_step.mods = mods;
+}
+
+void wm_snap_step_forget(struct wm_server *server);
+
+bool
+wm_snap_step_pending(struct wm_server *server)
+{
+	struct wm_view *view = server->snap_step.view;
+	if (!view)
+		return false;
+	if (!view->mapped || !view->scene_tree ||
+	    view->scene_tree->node.enabled ||
+	    (held_modifiers(server) & server->snap_step.mods) !=
+	    server->snap_step.mods) {
+		wm_snap_step_forget(server);
+		return false;
+	}
+	return true;
+}
+
+bool
+wm_snap_step_restore(struct wm_server *server)
+{
+	struct wm_view *view = server->snap_step.view;
+	if (!view)
+		return false;
+	uint32_t mods = server->snap_step.mods;
+	server->snap_step.view = NULL;
+	server->snap_step.mods = 0;
+	/* Still minimized, and the keys that were down still are */
+	if (!view->mapped || !view->scene_tree ||
+	    view->scene_tree->node.enabled ||
+	    (held_modifiers(server) & mods) != mods)
+		return false;
+
+	server->focus_user_initiated = true;
+	if (!view->sticky && view->workspace &&
+	    view->workspace != wm_workspace_get_active(server))
+		wm_workspace_switch(server, view->workspace->index);
+	deiconify_view(view);
+	return true;
+}
+
+void
+wm_snap_step_forget(struct wm_server *server)
+{
+	server->snap_step.view = NULL;
+	server->snap_step.mods = 0;
+}
+
+void
+wm_snap_step_modifiers_changed(struct wm_server *server, uint32_t held)
+{
+	if (server->snap_step.view &&
+	    (held & server->snap_step.mods) != server->snap_step.mods)
+		wm_snap_step_forget(server);
 }
 
 void
@@ -661,10 +852,11 @@ wm_focus_cycle(struct wm_server *server,
 		wm_workspace_switch(server, cand->workspace->index);
 
 	server->focus_user_initiated = true;
-	if (!cand->scene_tree->node.enabled) {
+	bool minimized = cand->minimized;
+	if (!cand->scene_tree->node.enabled || minimized) {
 		deiconify_view(cand);
 		/* Re-iconified if the cycle moves past it */
-		if (held)
+		if (held && minimized)
 			server->focus_cycle.restore_minimized = cand;
 	} else {
 		wm_focus_view(cand, NULL);
@@ -856,6 +1048,15 @@ wm_view_request_activate(struct wm_view *view, bool allowed)
 		return false;
 	struct wm_view *focused = view->server->focused_view;
 
+	/* [FocusProtection] {Gain}: this window may ask for the focus */
+	if (view->focus_protection & WM_FOCUS_PROT_GAIN)
+		allowed = true;
+	/* Or it is the answer to a click in the tray menu of its program
+	 * (systray.activationGrace) */
+	if (!allowed && wm_tray_grant_allows(wm_view_pid(view),
+			wm_tray_grant_now_ms()))
+		allowed = true;
+
 	if (!focus_request_allowed(view, true))
 		allowed = false;
 
@@ -883,8 +1084,9 @@ wm_view_deiconify(struct wm_server *server, bool all, bool any_workspace,
 	int n = 0;
 	struct wm_view *view;
 	wl_list_for_each(view, &server->views, link) {
-		if (!view->mapped || view->docked ||
-		    view->scene_tree->node.enabled)
+		/* (Not one behind a tab or on another output's workspace,
+		 * which is hidden as well) */
+		if (!view->mapped || view->docked || !view->minimized)
 			continue;
 		if (!any_workspace && view->workspace != ws && !view->sticky)
 			continue;
@@ -909,9 +1111,11 @@ wm_view_deiconify(struct wm_server *server, bool all, bool any_workspace,
 		if (dest == WM_DEICONIFY_ORIGIN && next->workspace &&
 		    next->workspace != ws && !next->sticky)
 			wm_workspace_switch(server, next->workspace->index);
+		next->minimized = false;
 		wlr_scene_node_set_enabled(&next->scene_tree->node, true);
 		wm_foreign_toplevel_set_minimized(next, false);
 		wm_view_set_minimized_state(next, false);
+		wm_workspace_update_visibility(server);
 		/* Shown here: focused and raised */
 		struct wm_workspace *now = wm_workspace_get_active(server);
 		if (next->sticky || next->workspace == now) {

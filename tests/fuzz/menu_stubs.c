@@ -37,6 +37,8 @@ int style_load(struct wm_style *s, const char *p)
 	{ (void)s; (void)p; return 0; }
 void wm_view_set_sticky(struct wm_view *v, bool s)
 	{ (void)v; (void)s; }
+void wm_view_present(struct wm_view *v)
+	{ (void)v; }
 void wm_view_raise(struct wm_view *v)
 	{ (void)v; }
 void wm_workspace_switch(struct wm_server *s, int i)
@@ -46,6 +48,8 @@ struct wm_workspace *wm_workspace_get_active(struct wm_server *s)
 void wm_foreign_toplevel_set_minimized(struct wm_view *v, bool m)
 	{ (void)v; (void)m; }
 void wm_spawn_command(const char *cmd) { (void)cmd; }
+void wm_json_escape(char *dst, size_t size, const char *src)
+	{ if (size) *dst = 0; (void)src; }
 void wm_focus_view(struct wm_view *v, struct wlr_surface *s)
 	{ (void)v; (void)s; }
 int wm_rules_remember_window(struct wm_view *v, const char *p)
@@ -91,6 +95,10 @@ void wm_cut_corners(cairo_surface_t *surface, int x, int y, int frame_w,
 	int frame_h, uint8_t corners)
 	{ (void)surface; (void)x; (void)y; (void)frame_w; (void)frame_h;
 	  (void)corners; }
+bool wm_corner_cut_at(int frame_w, int frame_h, uint8_t corners, int px,
+	int py)
+	{ (void)frame_w; (void)frame_h; (void)corners; (void)px; (void)py;
+	  return false; }
 cairo_surface_t *wm_load_pixmap(const char *path, int width, int height)
 	{ (void)path; (void)width; (void)height; return NULL; }
 
@@ -114,3 +122,7 @@ int wm_font_height(const struct wm_font *font, float scale)
 	{ (void)font; (void)scale; return 12; }
 cairo_surface_t *wm_load_image(const char *path) { (void)path; return NULL; }
 
+/* systray_menu.c: a tray icon's menu entry chosen */
+#include "systray_menu.h"
+void wm_systray_menu_activate(struct wm_server *server, const char *spec)
+	{ (void)server; (void)spec; }

@@ -26,9 +26,13 @@
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/util/log.h>
 
+#include "eis.h"
+#include "layer_shell.h"
 #include "session_lock.h"
 #include "output.h"
+#include "protocols.h"
 #include "server.h"
+#include "text_input.h"
 #include "view.h"
 
 static const float blank_color[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -105,6 +109,18 @@ configure_lock_surface(struct wm_lock_surface *ls)
 		ls->lock_surface, (uint32_t)width, (uint32_t)height);
 }
 
+/* Position the lock surface at the output's layout position */
+static void
+place_lock_surface(struct wm_session_lock *lock, struct wm_lock_surface *ls)
+{
+	struct wlr_output *output = ls->lock_surface->output;
+	if (!output)
+		return;
+	struct wlr_box box;
+	wlr_output_layout_get_box(lock->server->output_layout, output, &box);
+	wlr_scene_node_set_position(&ls->scene_tree->node, box.x, box.y);
+}
+
 static void
 handle_lock_surface_map(struct wl_listener *listener, void *data)
 {
@@ -153,9 +169,12 @@ handle_lock_surface_output_mode(struct wl_listener *listener, void *data)
 {
 	struct wm_lock_surface *ls =
 		wl_container_of(listener, ls, output_mode);
+	struct wlr_output_event_commit *event = data;
 
-	/* Output resolution changed, reconfigure lock surface */
-	configure_lock_surface(ls);
+	/* Every frame is a commit: only when the resolution changed */
+	if (event->state->committed & (WLR_OUTPUT_STATE_MODE |
+	    WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_TRANSFORM))
+		configure_lock_surface(ls);
 }
 
 /*
@@ -188,15 +207,8 @@ handle_new_lock_surface(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	/* Position the lock surface at the output's layout position */
 	struct wlr_output *output = lock_surface->output;
-	if (output) {
-		struct wlr_box output_box;
-		wlr_output_layout_get_box(
-			lock->server->output_layout, output, &output_box);
-		wlr_scene_node_set_position(
-			&ls->scene_tree->node, output_box.x, output_box.y);
-	}
+	place_lock_surface(lock, ls);
 
 	/* Set up listeners */
 	ls->map.notify = handle_lock_surface_map;
@@ -240,6 +252,7 @@ handle_lock_unlock(struct wl_listener *listener, void *data)
 	lock->active_lock = NULL;
 	lock->sent_locked = false;
 	wlr_scene_node_set_enabled(&lock->tree->node, false);
+	wm_eis_session_lock_changed(lock->server);
 
 	/* Remove per-lock listeners */
 	wl_list_remove(&lock->lock_new_surface.link);
@@ -249,21 +262,26 @@ handle_lock_unlock(struct wl_listener *listener, void *data)
 	wl_list_init(&lock->lock_unlock.link);
 	wl_list_init(&lock->lock_destroy.link);
 
-	/* Restore keyboard focus to the previously focused view */
-	if (lock->server->focused_view) {
-		struct wlr_surface *surface =
-			wm_view_surface(lock->server->focused_view);
-		struct wlr_keyboard *kb =
-			wlr_seat_get_keyboard(lock->server->seat);
+	/* Restore keyboard focus to the focused view, which may be another
+	 * than when it was locked -- or to a layer surface that wants it */
+	struct wm_server *server = lock->server;
+	struct wlr_surface *surface = server->focused_view ?
+		wm_view_surface(server->focused_view) : NULL;
+	/* (an internal window, a dialog, has no surface and types by itself) */
+	if (surface) {
+		struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
 		if (kb) {
-			wlr_seat_keyboard_notify_enter(
-				lock->server->seat, surface,
+			wlr_seat_keyboard_notify_enter(server->seat, surface,
 				kb->keycodes, kb->num_keycodes,
 				&kb->modifiers);
 		}
 	} else {
-		wlr_seat_keyboard_clear_focus(lock->server->seat);
+		wlr_seat_keyboard_clear_focus(server->seat);
 	}
+	wm_text_input_focus_change(server, surface);
+	wm_protocols_update_pointer_constraint(server, surface);
+	wm_protocols_update_kb_shortcuts_inhibitor(server, surface);
+	wm_layer_shell_focus_if_requested(server);
 
 	/* Clear pointer focus so it gets re-evaluated on next motion */
 	wlr_seat_pointer_clear_focus(lock->server->seat);
@@ -325,6 +343,7 @@ handle_new_lock(struct wl_listener *listener, void *data)
 	lock->active_lock = wlr_lock;
 	lock->locked = true;
 	lock->sent_locked = false;
+	wm_eis_session_lock_changed(lock->server);
 
 	/* Blank every output above all other content */
 	update_blank(lock);
@@ -351,6 +370,9 @@ handle_new_lock(struct wl_listener *listener, void *data)
 	/* Clear keyboard focus from normal views */
 	wlr_seat_keyboard_clear_focus(lock->server->seat);
 	wlr_seat_pointer_clear_focus(lock->server->seat);
+	wm_text_input_focus_change(lock->server, NULL);
+	wm_protocols_update_pointer_constraint(lock->server, NULL);
+	wm_protocols_update_kb_shortcuts_inhibitor(lock->server, NULL);
 
 	/* Sent now if nothing needs re-rendering (or no outputs) */
 	maybe_send_locked(lock);
@@ -364,6 +386,10 @@ handle_layout_change(struct wl_listener *listener, void *data)
 {
 	struct wm_session_lock *lock =
 		wl_container_of(listener, lock, layout_change);
+	/* The lock surfaces go with their outputs */
+	struct wm_lock_surface *ls;
+	wl_list_for_each(ls, &lock->lock_surfaces, link)
+		place_lock_surface(lock, ls);
 	wm_session_lock_output_changed(lock->server);
 }
 

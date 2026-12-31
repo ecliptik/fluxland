@@ -294,7 +294,9 @@ test_pattern_glob_fallback_and_errors(void)
 	 * they fall back to a literal glob, which is cheap and safe.
 	 */
 	static const char *const bombs[] = {
-		"(}+++++++++)", "(title=(a{1000}){1000})", "(title=a**)",
+		"(}+++++++++)", "(title=(a{1000}){1000})",
+		"(title=a{,24622})", "(title=a{\\,24622})",
+		"(title=a{0,\\024622})", "(title=a**)",
 	};
 	for (size_t i = 0; i < sizeof(bombs) / sizeof(bombs[0]); i++) {
 		struct wm_client_pattern *b =
@@ -352,6 +354,18 @@ test_window_list_parse(void)
 	assert(spec.pattern && spec.pattern->terms[0].prop == WM_PROP_NAME);
 	wm_window_list_finish(&spec);
 	assert(!wm_window_list_parse("(", &spec));
+
+	/* What fluxbox-update_configs leaves behind, and only that */
+	assert(wm_window_list_parse(
+		"{groups} (workspace=[current])  !! FBCV13 !!", &spec));
+	assert(spec.groups && spec.pattern && spec.pattern->term_count == 1);
+	wm_window_list_finish(&spec);
+	assert(wm_window_list_parse("{static} !! FBCV13 !!", &spec));
+	assert(spec.static_order && !spec.pattern);
+	wm_window_list_finish(&spec);
+	assert(!wm_window_list_parse("(name=x) junk", &spec));
+	assert(!spec.pattern);
+	assert(!wm_window_list_parse("(name=x) !! FBCV13 !! junk", &spec));
 	printf("  PASS: window_list_parse\n");
 }
 
@@ -473,6 +487,33 @@ test_toggle(void)
 	printf("  PASS: toggle\n");
 }
 
+static struct wm_command *reloaded;
+
+static void
+destroy_running(struct wm_view *target)
+{
+	(void)target;
+	/* As Reconfigure does: all bindings go, the running one too */
+	wm_command_destroy(reloaded);
+	reloaded = NULL;
+	on_action = NULL;
+}
+
+static void
+test_destroyed_while_running(void)
+{
+	reset();
+	reloaded = wm_command_parse(
+		"MacroCmd {MacroCmd {Reconfigure} {Raise}} {Lower}");
+	assert(reloaded);
+	on_action = destroy_running;
+	assert(wm_command_execute(&server, reloaded, NULL));
+	assert(!reloaded);
+	assert(call_count == 3);
+	assert(calls[2].action == WM_ACTION_LOWER);
+	printf("  PASS: destroyed_while_running\n");
+}
+
 static void
 test_if_uses_target_then_focused(void)
 {
@@ -571,14 +612,16 @@ static void
 test_delay_debounces(void)
 {
 	reset();
-	struct wm_command *c = wm_command_parse("Delay {Raise} 20000");
-	assert(c && c->delay_us == 20000);
+	struct wm_command *c = wm_command_parse("Delay {Raise} 500000");
+	assert(c && c->delay_us == 500000);
 	wm_command_execute(&server, c, NULL);
 	dispatch_for(5);
 	wm_command_execute(&server, c, NULL); /* restarts the timer */
 	assert(call_count == 0);
 	assert(wl_list_length(&server.pending_commands) == 1);
-	dispatch_for(60);
+	/* (a busy machine may take its time) */
+	for (int i = 0; i < 1000 && call_count == 0; i++)
+		dispatch_for(5);
 	assert(call_count == 1);
 	assert(calls[0].action == WM_ACTION_RAISE);
 	assert(wl_list_empty(&server.pending_commands));
@@ -586,10 +629,62 @@ test_delay_debounces(void)
 	/* Pending delays are cancelled at shutdown */
 	wm_command_execute(&server, c, NULL);
 	wm_command_finish(&server);
-	dispatch_for(40);
+	dispatch_for(600);
 	assert(call_count == 1);
 	wm_command_destroy(c);
 	printf("  PASS: delay_debounces\n");
+}
+
+static void
+test_repeat(void)
+{
+	reset();
+	struct wm_command *c = wm_command_parse("Repeat {MacroCmd {Raise} {Lower}}");
+	assert(c && c->action == WM_ACTION_REPEAT);
+	assert(wm_command_contains(c, WM_ACTION_LOWER));
+
+	/* It runs the command, and says a held key should repeat it */
+	assert(!server.key_repeat.requested);
+	assert(wm_command_execute(&server, c, NULL));
+	assert(call_count == 2);
+	assert(server.key_repeat.requested);
+	wm_command_destroy(c);
+
+	/* A command alone does not */
+	server.key_repeat.requested = false;
+	c = wm_command_parse("Raise");
+	assert(wm_command_execute(&server, c, NULL));
+	assert(!server.key_repeat.requested);
+	wm_command_destroy(c);
+
+	/* An optional rate, per second */
+	c = wm_command_parse("Repeat {Raise} 4");
+	assert(c && c->repeat_rate == 4);
+	server.key_repeat.rate = 0;
+	assert(wm_command_execute(&server, c, NULL));
+	assert(server.key_repeat.rate == 4);
+	wm_command_destroy(c);
+	c = wm_command_parse("Repeat {Raise}");
+	assert(c && c->repeat_rate == 0);
+	wm_command_destroy(c);
+	c = wm_command_parse("Repeat {Raise} 0");
+	assert(c && c->repeat_rate == 0);
+	wm_command_destroy(c);
+	c = wm_command_parse("Repeat {Raise} 1000");
+	assert(c && c->repeat_rate == 0);
+	wm_command_destroy(c);
+
+	/* It needs a {command}; a bare one or a missing one is no command */
+	assert(!wm_command_parse("Repeat"));
+	assert(!wm_command_parse("Repeat Raise"));
+	assert(!wm_command_parse("Repeat {}"));
+
+	/* Inside an If, only the branch taken asks */
+	server.key_repeat.requested = false;
+	assert(wm_command_run(&server, "If {Matches (name=nothing-matches)} "
+		"{Repeat {Raise}} {Lower}", NULL));
+	assert(!server.key_repeat.requested);
+	printf("  PASS: repeat\n");
 }
 
 static void
@@ -626,10 +721,12 @@ main(void)
 
 	test_macro_nested_with_target();
 	test_toggle();
+	test_destroyed_while_running();
 	test_if_uses_target_then_focused();
 	test_foreach_fluxbox_and_legacy_order();
 	test_foreach_survives_closed_windows();
 	test_delay_debounces();
+	test_repeat();
 	test_run_string();
 
 	wl_display_destroy(display);

@@ -37,6 +37,9 @@ wm_spawn(void (*exec_fn)(void *), void *data)
 		sigset_t set;
 		sigemptyset(&set);
 		sigprocmask(SIG_SETMASK, &set, NULL);
+		/* We ignore it, which exec would hand down: "yes | head"
+		 * would never end */
+		signal(SIGPIPE, SIG_DFL);
 
 		pid_t grandchild = fork();
 		if (grandchild < 0) {
@@ -55,6 +58,9 @@ wm_spawn(void (*exec_fn)(void *), void *data)
 		unsetenv("LD_AUDIT");
 		unsetenv("LD_DEBUG");
 		unsetenv("LD_PROFILE");
+		/* The way into the compositor's input emulation: for XWayland
+		 * alone */
+		unsetenv("LIBEI_SOCKET");
 
 		exec_fn(data);
 		_exit(127);

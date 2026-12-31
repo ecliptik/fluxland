@@ -19,11 +19,13 @@
 #include "output.h"
 #include "ext_workspace.h"
 #include "server.h"
+#include "tabgroup.h"
 #include "toolbar.h"
 #include "util.h"
 #include "cursor.h"
 #include "mousebind.h"
 #include "view.h"
+#include "view_focus.h"
 #include "wallpaper.h"
 #include "workspace.h"
 
@@ -56,29 +58,74 @@ get_view_output(struct wm_view *view)
 /*
  * Update visibility of all views based on per-output workspace state.
  * In per-output mode, a view is visible if its workspace matches the
- * active workspace of the output it's positioned on.
+ * active workspace of the output it's positioned on, unless it is
+ * minimized or behind another tab.
  */
 static void
 update_views_per_output(struct wm_server *server)
 {
 	struct wm_view *view;
 	wl_list_for_each(view, &server->views, link) {
-		if (view->sticky) {
-			wlr_scene_node_set_enabled(
-				&view->scene_tree->node, true);
+		if (!view->mapped || view->docked)
 			continue;
+		bool visible = !view->minimized && (!view->tab_group ||
+			view->tab_group->active_view == view);
+		if (visible && !view->sticky) {
+			/* One that is on no output stays visible */
+			struct wm_output *output = get_view_output(view);
+			visible = !output ||
+				view->workspace == output->active_workspace;
 		}
-		struct wm_output *output = get_view_output(view);
-		if (!output) {
-			/* View not on any output, keep visible */
-			wlr_scene_node_set_enabled(
-				&view->scene_tree->node, true);
-			continue;
-		}
-		bool visible = (view->workspace == output->active_workspace);
 		wlr_scene_node_set_enabled(
 			&view->scene_tree->node, visible);
 	}
+}
+
+void
+wm_workspace_update_visibility(struct wm_server *server)
+{
+	if (is_per_output_mode(server))
+		update_views_per_output(server);
+}
+
+/* All of a workspace's trees, by number; false when i is past the last */
+static bool
+workspace_tree(struct wm_workspace *ws, int i, struct wlr_scene_tree **tree)
+{
+	if (i > WM_VIEW_LAYER_COUNT)
+		return false;
+	*tree = i < WM_VIEW_LAYER_COUNT ? ws->layer_trees[i] :
+		ws->fullscreen_tree;
+	return true;
+}
+
+void
+wm_workspace_set_shown(struct wm_workspace *ws, bool shown)
+{
+	struct wlr_scene_tree *tree;
+	for (int i = 0; workspace_tree(ws, i, &tree); i++)
+		wlr_scene_node_set_enabled(&tree->node, shown);
+}
+
+/* Shift it sideways, for the slide */
+static void
+workspace_set_x(struct wm_workspace *ws, int x)
+{
+	struct wlr_scene_tree *tree;
+	for (int i = 0; workspace_tree(ws, i, &tree); i++)
+		wlr_scene_node_set_position(&tree->node, x, 0);
+}
+
+static void
+workspace_free(struct wm_workspace *ws)
+{
+	struct wlr_scene_tree *tree;
+	for (int i = 0; workspace_tree(ws, i, &tree); i++) {
+		if (tree)
+			wlr_scene_node_destroy(&tree->node);
+	}
+	free(ws->name);
+	free(ws);
 }
 
 static struct wm_workspace *
@@ -98,31 +145,59 @@ workspace_create(struct wm_server *server, const char *name, int index)
 	ws->index = index;
 
 	/*
-	 * Each workspace gets its own scene tree as a child of the
-	 * server's normal layer tree. Switching workspaces means
-	 * enabling/disabling these subtrees.
+	 * Each workspace gets a scene tree of its own in each of the
+	 * server's layers. Switching workspaces means enabling/disabling
+	 * these subtrees.
 	 */
-	ws->tree = wlr_scene_tree_create(server->view_layer_normal);
-	if (!ws->tree) {
-		free(ws->name);
-		free(ws);
+	bool ok = true;
+	for (int i = 0; i < WM_VIEW_LAYER_COUNT; i++) {
+		ws->layer_trees[i] = wlr_scene_tree_create(
+			get_layer_tree(server, i));
+		ok = ok && ws->layer_trees[i];
+	}
+	ws->tree = ws->layer_trees[WM_LAYER_NORMAL];
+	ws->fullscreen_tree = wlr_scene_tree_create(server->layer_overlay);
+	if (!ok || !ws->fullscreen_tree) {
+		workspace_free(ws);
 		return NULL;
 	}
 
-	/* Only the first workspace starts enabled */
-	wlr_scene_node_set_enabled(&ws->tree->node, index == 0);
+	/* Only the first workspace starts enabled; with a workspace per
+	 * output all are, as each window is shown or hidden by itself */
+	wm_workspace_set_shown(ws, index == 0 || is_per_output_mode(server));
 
 	wl_list_insert(server->workspaces.prev, &ws->link);
 	return ws;
+}
+
+/*
+ * Move everything on a workspace to another, keeping the stacking: its
+ * windows, and with them the XWayland menus and overlays that were put
+ * among them (wm_xwayland_view_raised), which are no views.
+ */
+static void
+workspace_merge(struct wm_workspace *from, struct wm_workspace *into)
+{
+	struct wlr_scene_tree *tree, *dest;
+	for (int i = 0; workspace_tree(from, i, &tree) &&
+			workspace_tree(into, i, &dest); i++) {
+		struct wlr_scene_node *node, *next;
+		wl_list_for_each_safe(node, next, &tree->children, link)
+			wlr_scene_node_reparent(node, dest);
+	}
+
+	struct wm_view *view, *tmp;
+	wl_list_for_each_safe(view, tmp, &from->server->views, link) {
+		if (view->workspace == from)
+			wm_view_move_to_workspace(view, into);
+	}
 }
 
 static void
 workspace_destroy(struct wm_workspace *ws)
 {
 	wl_list_remove(&ws->link);
-	wlr_scene_node_destroy(&ws->tree->node);
-	free(ws->name);
-	free(ws);
+	workspace_free(ws);
 }
 
 void
@@ -159,16 +234,6 @@ wm_workspaces_init(struct wm_server *server, int count)
 	server->current_workspace = wm_workspace_get(server, 0);
 	server->former_workspace = -1;
 
-	/*
-	 * In per-output mode, all workspace trees must be enabled because
-	 * visibility is controlled per-view, not per-tree.
-	 */
-	if (is_per_output_mode(server)) {
-		struct wm_workspace *ws;
-		wl_list_for_each(ws, &server->workspaces, link) {
-			wlr_scene_node_set_enabled(&ws->tree->node, true);
-		}
-	}
 }
 
 void
@@ -209,13 +274,15 @@ static void
 ws_transition_finish(struct wm_ws_transition *trans)
 {
 	/* Snap to final positions */
-	wlr_scene_node_set_position(&trans->new_ws->tree->node, 0, 0);
-	wlr_scene_node_set_enabled(&trans->old_ws->tree->node, false);
-	wlr_scene_node_set_position(&trans->old_ws->tree->node, 0, 0);
+	workspace_set_x(trans->new_ws, 0);
+	wm_workspace_set_shown(trans->old_ws, false);
+	workspace_set_x(trans->old_ws, 0);
 
 	wl_event_source_remove(trans->timer);
-	trans->server->ws_transition = NULL;
+	struct wm_server *server = trans->server;
+	server->ws_transition = NULL;
 	free(trans);
+	wm_view_rehome_sticky(server);
 }
 
 static int
@@ -238,10 +305,8 @@ ws_transition_timer_callback(void *data)
 	int old_x = -trans->direction * offset;
 	int new_x = trans->direction * (trans->output_width - offset);
 
-	wlr_scene_node_set_position(&trans->old_ws->tree->node,
-		old_x, 0);
-	wlr_scene_node_set_position(&trans->new_ws->tree->node,
-		new_x, 0);
+	workspace_set_x(trans->old_ws, old_x);
+	workspace_set_x(trans->new_ws, new_x);
 
 	wl_event_source_timer_update(trans->timer, WS_ANIM_FRAME_MS);
 	return 0;
@@ -267,8 +332,8 @@ ws_transition_start_slide(struct wm_server *server,
 	int duration = server->config->workspace_transition_duration_ms;
 	if (duration <= 0) {
 		/* No animation, instant switch */
-		wlr_scene_node_set_enabled(&old_ws->tree->node, false);
-		wlr_scene_node_set_enabled(&new_ws->tree->node, true);
+		wm_workspace_set_shown(old_ws, false);
+		wm_workspace_set_shown(new_ws, true);
 		return;
 	}
 
@@ -289,8 +354,8 @@ ws_transition_start_slide(struct wm_server *server,
 	struct wm_ws_transition *trans = calloc(1, sizeof(*trans));
 	if (!trans) {
 		/* Fallback to instant switch */
-		wlr_scene_node_set_enabled(&old_ws->tree->node, false);
-		wlr_scene_node_set_enabled(&new_ws->tree->node, true);
+		wm_workspace_set_shown(old_ws, false);
+		wm_workspace_set_shown(new_ws, true);
 		return;
 	}
 
@@ -306,20 +371,19 @@ ws_transition_start_slide(struct wm_server *server,
 		ws_transition_timer_callback, trans);
 	if (!trans->timer) {
 		free(trans);
-		wlr_scene_node_set_enabled(&old_ws->tree->node, false);
-		wlr_scene_node_set_enabled(&new_ws->tree->node, true);
+		wm_workspace_set_shown(old_ws, false);
+		wm_workspace_set_shown(new_ws, true);
 		return;
 	}
 
 	server->ws_transition = trans;
 
 	/* Enable both trees for the duration of the transition */
-	wlr_scene_node_set_enabled(&old_ws->tree->node, true);
-	wlr_scene_node_set_enabled(&new_ws->tree->node, true);
+	wm_workspace_set_shown(old_ws, true);
+	wm_workspace_set_shown(new_ws, true);
 
 	/* Position new workspace off-screen */
-	wlr_scene_node_set_position(&new_ws->tree->node,
-		direction * output_width, 0);
+	workspace_set_x(new_ws, direction * output_width);
 
 	/* Start animation */
 	wl_event_source_timer_update(trans->timer, WS_ANIM_FRAME_MS);
@@ -378,9 +442,10 @@ wm_workspace_switch(struct wm_server *server, int index)
 			/* Cancel any in-progress transition first */
 			ws_transition_cancel(server);
 			/* Instant switch */
-			wlr_scene_node_set_enabled(&old->tree->node, false);
-			wlr_scene_node_set_enabled(&target->tree->node, true);
+			wm_workspace_set_shown(old, false);
+			wm_workspace_set_shown(target, true);
 		}
+		wm_view_rehome_sticky(server);
 
 		wlr_log(WLR_DEBUG, "workspace switch: %s -> %s",
 			old->name, target->name);
@@ -447,9 +512,16 @@ wm_view_move_to_workspace(struct wm_view *view,
 		return;
 	}
 
-	/* Reparent the view's scene tree to the new workspace tree */
+	/* (A sticky, fullscreen or layered one stays in the tree it has) */
 	view->workspace = workspace;
-	wlr_scene_node_reparent(&view->scene_tree->node, workspace->tree);
+	wm_view_rehome(view);
+
+	/* Its tabs share its frame: they go too */
+	struct wm_view *tab;
+	if (view->tab_group) {
+		wl_list_for_each(tab, &view->tab_group->views, tab_link)
+			wm_view_move_to_workspace(tab, workspace);
+	}
 
 	/* Update toolbar icon bar (view changed workspace) */
 	wm_toolbar_update_iconbar(view->server->toolbar);
@@ -570,7 +642,7 @@ wm_workspace_add(struct wm_server *server)
 
 	struct wm_workspace *ws = workspace_create(server, name, new_index);
 	if (!ws) {
-		wlr_log(WLR_ERROR, "failed to add workspace");
+		wlr_log(WLR_ERROR, "%s", "failed to add workspace");
 		return;
 	}
 
@@ -599,12 +671,7 @@ wm_workspace_remove_last(struct wm_server *server)
 		return;
 	}
 
-	struct wm_view *view, *tmp;
-	wl_list_for_each_safe(view, tmp, &server->views, link) {
-		if (view->workspace == last) {
-			wm_view_move_to_workspace(view, prev_ws);
-		}
-	}
+	workspace_merge(last, prev_ws);
 
 	/* If current workspace is the last one, switch to previous */
 	if (server->current_workspace == last) {
@@ -624,6 +691,8 @@ wm_workspace_remove_last(struct wm_server *server)
 		update_views_per_output(server);
 	}
 
+	/* A slide from or to it would go on with a freed workspace */
+	ws_transition_cancel(server);
 	workspace_destroy(last);
 	server->workspace_count--;
 	wm_toolbar_update_workspace(server->toolbar);
@@ -650,11 +719,7 @@ wm_workspace_remove(struct wm_server *server, int index)
 		return;
 
 	/* Its windows join the neighbouring workspace */
-	struct wm_view *view, *tmp;
-	wl_list_for_each_safe(view, tmp, &server->views, link) {
-		if (view->workspace == gone)
-			wm_view_move_to_workspace(view, into);
-	}
+	workspace_merge(gone, into);
 
 	/* The later workspaces move down a place, windows and names */
 	for (int j = index; j < count - 1; j++) {
@@ -662,10 +727,7 @@ wm_workspace_remove(struct wm_server *server, int index)
 		struct wm_workspace *next = wm_workspace_get(server, j + 1);
 		if (!ws || !next)
 			break;
-		wl_list_for_each_safe(view, tmp, &server->views, link) {
-			if (view->workspace == next)
-				wm_view_move_to_workspace(view, ws);
-		}
+		workspace_merge(next, ws);
 		free(ws->name);
 		ws->name = next->name;
 		next->name = NULL;
@@ -725,21 +787,57 @@ wm_view_set_sticky(struct wm_view *view, bool sticky)
 
 	view->sticky = sticky;
 
-	if (sticky) {
-		/* Move to sticky tree (always visible) */
-		wlr_scene_node_reparent(&view->scene_tree->node,
-			view->server->sticky_tree);
-	} else {
-		/* Move back to its workspace tree */
-		if (view->workspace) {
-			wlr_scene_node_reparent(&view->scene_tree->node,
-				view->workspace->tree);
-		}
+	/* To the sticky tree (always visible), or back to its workspace's */
+	wm_view_rehome(view);
+
+	/* With its tabs */
+	struct wm_view *tab;
+	if (view->tab_group) {
+		wl_list_for_each(tab, &view->tab_group->views, tab_link)
+			wm_view_set_sticky(tab, sticky);
 	}
 
 	/* In per-output mode, refresh visibility */
 	if (is_per_output_mode(view->server))
 		update_views_per_output(view->server);
+}
+
+void
+wm_workspace_mode_changed(struct wm_server *server)
+{
+	bool per_output = is_per_output_mode(server);
+	ws_transition_cancel(server);
+
+	/* The trees tell the workspaces apart in one mode, the windows'
+	 * own nodes in the other */
+	struct wm_workspace *ws;
+	wl_list_for_each(ws, &server->workspaces, link)
+		wm_workspace_set_shown(ws,
+			per_output || ws == server->current_workspace);
+	struct wm_output *output;
+	wl_list_for_each(output, &server->outputs, link)
+		output->active_workspace = server->current_workspace;
+	wm_view_rehome_sticky(server);
+	if (per_output) {
+		update_views_per_output(server);
+	} else {
+		struct wm_view *view;
+		wl_list_for_each(view, &server->views, link) {
+			if (!view->mapped || view->docked)
+				continue;
+			wlr_scene_node_set_enabled(&view->scene_tree->node,
+				!view->minimized && (!view->tab_group ||
+				view->tab_group->active_view == view));
+		}
+	}
+
+	struct wm_view *focused = server->focused_view;
+	if (focused && focused->workspace != server->current_workspace &&
+	    !focused->sticky)
+		wm_focus_fallback(server, NULL);
+	wm_toolbar_update_workspace(server->toolbar);
+	wm_toolbar_update_iconbar(server->toolbar);
+	wm_ext_workspace_schedule(server);
 }
 
 struct wm_workspace *

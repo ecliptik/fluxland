@@ -285,6 +285,10 @@ wm_command_destroy(struct wm_command *cmd)
 {
 	if (!cmd)
 		return;
+	if (cmd->running > 0) {
+		cmd->destroyed = true;
+		return;
+	}
 	free(cmd->argument);
 	for (int i = 0; i < cmd->child_count; i++)
 		wm_command_destroy(cmd->children[i]);
@@ -426,6 +430,29 @@ parse_delay(struct wm_command *cmd, const char *args, int depth)
 	return true;
 }
 
+/* {command} for Repeat */
+static bool
+parse_repeat(struct wm_command *cmd, const char *args, int depth)
+{
+	const char *p = args;
+	skip_ws(&p);
+	if (*p != '{')
+		return false;
+	cmd->then_cmd = parse_block_command(&p, depth);
+	if (!cmd->then_cmd)
+		return false;
+	/* {command} [times a second]; one out of range is the default */
+	skip_ws(&p);
+	if (*p) {
+		char *end;
+		errno = 0;
+		long val = strtol(p, &end, 10);
+		if (!errno && end != p && val >= 1 && val <= 100)
+			cmd->repeat_rate = (int)val;
+	}
+	return true;
+}
+
 static struct wm_command *
 create_command(enum wm_action action, const char *arg, int depth)
 {
@@ -463,6 +490,9 @@ create_command(enum wm_action action, const char *arg, int depth)
 		break;
 	case WM_ACTION_DELAY:
 		ok = cmd->argument && parse_delay(cmd, cmd->argument, depth);
+		break;
+	case WM_ACTION_REPEAT:
+		ok = cmd->argument && parse_repeat(cmd, cmd->argument, depth);
 		break;
 	default:
 		break;
@@ -529,6 +559,45 @@ wm_command_contains(const struct wm_command *cmd, enum wm_action action)
 	}
 	return wm_command_contains(cmd->then_cmd, action) ||
 		wm_command_contains(cmd->else_cmd, action);
+}
+
+const char *
+wm_command_bad_window_list(const struct wm_command *cmd)
+{
+	if (!cmd)
+		return NULL;
+
+	const char *list = NULL;
+	switch (cmd->action) {
+	case WM_ACTION_NEXT_WINDOW:
+	case WM_ACTION_PREV_WINDOW:
+	case WM_ACTION_NEXT_GROUP:
+	case WM_ACTION_PREV_GROUP:
+	case WM_ACTION_ATTACH:
+		list = cmd->argument;
+		break;
+	case WM_ACTION_GOTO_WINDOW:
+		/* After the number */
+		list = cmd->argument ? strpbrk(cmd->argument, "({") : NULL;
+		break;
+	default:
+		break;
+	}
+	if (list) {
+		struct wm_window_list_spec spec;
+		bool ok = wm_window_list_parse(list, &spec);
+		wm_window_list_finish(&spec);
+		if (!ok)
+			return list;
+	}
+
+	for (int i = 0; i < cmd->child_count; i++) {
+		const char *bad = wm_command_bad_window_list(cmd->children[i]);
+		if (bad)
+			return bad;
+	}
+	const char *bad = wm_command_bad_window_list(cmd->then_cmd);
+	return bad ? bad : wm_command_bad_window_list(cmd->else_cmd);
 }
 
 /* --- Delay (debounced, like Fluxbox's DelayedCmd) --- */
@@ -664,13 +733,10 @@ execute_foreach(struct wm_server *server, struct wm_command *cmd)
 	return true;
 }
 
-bool
-wm_command_execute(struct wm_server *server, struct wm_command *cmd,
+static bool
+execute(struct wm_server *server, struct wm_command *cmd,
 	struct wm_view *target)
 {
-	if (!cmd)
-		return false;
-
 	switch (cmd->action) {
 	case WM_ACTION_MACRO_CMD: {
 		bool ok = true;
@@ -700,10 +766,31 @@ wm_command_execute(struct wm_server *server, struct wm_command *cmd,
 		return execute_foreach(server, cmd);
 	case WM_ACTION_DELAY:
 		return execute_delay(server, cmd);
+	case WM_ACTION_REPEAT:
+		/* A key press that ran this repeats while the key is held
+		 * (keyboard.c); anything else just runs the command */
+		server->key_repeat.requested = true;
+		server->key_repeat.rate = cmd->repeat_rate;
+		return wm_command_execute(server, cmd->then_cmd, target);
 	default:
 		return wm_execute_action_on(server, cmd->action,
 			cmd->argument, target);
 	}
+}
+
+bool
+wm_command_execute(struct wm_server *server, struct wm_command *cmd,
+	struct wm_view *target)
+{
+	if (!cmd)
+		return false;
+	/* (Its nested commands are freed with it, so it is enough that each
+	 * outlives its own execution) */
+	cmd->running++;
+	bool ok = execute(server, cmd, target);
+	if (--cmd->running == 0 && cmd->destroyed)
+		wm_command_destroy(cmd);
+	return ok;
 }
 
 bool

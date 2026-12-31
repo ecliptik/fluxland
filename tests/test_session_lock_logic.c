@@ -159,6 +159,15 @@ struct wlr_output {
 	} events;
 };
 
+enum {
+	WLR_OUTPUT_STATE_BUFFER = 1 << 0,
+	WLR_OUTPUT_STATE_MODE = 1 << 2,
+	WLR_OUTPUT_STATE_SCALE = 1 << 4,
+	WLR_OUTPUT_STATE_TRANSFORM = 1 << 5,
+};
+struct wlr_output_state { uint32_t committed; };
+struct wlr_output_event_commit { const struct wlr_output_state *state; };
+
 struct wlr_session_lock_surface_v1 {
 	struct wlr_surface *surface;
 	struct wlr_output *output;
@@ -247,6 +256,10 @@ struct wm_server {
 	struct wlr_scene *scene;
 	struct wl_list outputs;
 };
+
+/* Emulated input stops while locked: not under test here */
+void wm_eis_session_lock_changed(struct wm_server *server);
+void wm_eis_session_lock_changed(struct wm_server *server) { (void)server; }
 
 void wm_session_lock_output_changed(struct wm_server *server);
 void wm_session_lock_output_frame(struct wm_server *server,
@@ -464,6 +477,21 @@ wlr_seat_pointer_clear_focus(struct wlr_seat *seat)
 }
 
 /* --- Include the source under test --- */
+/* What else has to know about the lock */
+#define WM_TEXT_INPUT_H
+#define WM_PROTOCOLS_H
+#define WM_LAYER_SHELL_H
+static struct wlr_surface *text_input_surface;
+static int layer_focus_count;
+static void wm_text_input_focus_change(struct wm_server *s,
+	struct wlr_surface *surface) { (void)s; text_input_surface = surface; }
+static void wm_protocols_update_pointer_constraint(struct wm_server *s,
+	struct wlr_surface *surface) { (void)s; (void)surface; }
+static void wm_protocols_update_kb_shortcuts_inhibitor(struct wm_server *s,
+	struct wlr_surface *surface) { (void)s; (void)surface; }
+static bool wm_layer_shell_focus_if_requested(struct wm_server *s)
+	{ (void)s; layer_focus_count++; return false; }
+
 /* view.c backend accessors (xdg-only stand-ins) */
 #define VIEW_STUB_SURFACE
 #include "view_backend_stubs.c"
@@ -876,15 +904,51 @@ test_unlock_with_focused_view_and_keyboard(void)
 	emit_signal(&g_manager.events.new_lock, &lock);
 
 	reset_counters();
+	assert(text_input_surface == NULL);
+	layer_focus_count = 0;
 	emit_signal(&lock.events.unlock, NULL);
 
 	assert(server.session_lock.locked == false);
 	assert(server.session_lock.active_lock == NULL);
+	assert(text_input_surface == &view_surface);
+	assert(layer_focus_count == 1); /* after the lock is off */
 	assert(kb_notify_enter_count == 1); /* focus restored to view */
 	assert(ptr_clear_focus_count == 1);
 
 	wm_session_lock_finish(&server);
 	printf("  PASS: test_unlock_with_focused_view_and_keyboard\n");
+}
+
+/* An internal window (a dialog) has no surface to enter: wlroots asserts */
+static void
+test_unlock_with_internal_view(void)
+{
+	struct wm_server server;
+	setup_server(&server);
+	stub_manager_ret = &g_manager;
+	wm_session_lock_init(&server);
+
+	struct wm_view view = { .xdg_toplevel = NULL };
+	server.focused_view = &view;
+	struct wlr_keyboard kb = {0};
+	stub_keyboard_ret = &kb;
+
+	struct wlr_session_lock_v1 lock;
+	wl_signal_init(&lock.events.new_surface);
+	wl_signal_init(&lock.events.unlock);
+	wl_signal_init(&lock.events.destroy);
+	emit_signal(&g_manager.events.new_lock, &lock);
+
+	reset_counters();
+	emit_signal(&lock.events.unlock, NULL);
+
+	assert(server.session_lock.locked == false);
+	assert(kb_notify_enter_count == 0);
+	assert(kb_clear_focus_count == 1);
+
+	stub_keyboard_ret = NULL;
+	wm_session_lock_finish(&server);
+	printf("  PASS: test_unlock_with_internal_view\n");
 }
 
 static void
@@ -1463,11 +1527,24 @@ test_lock_surface_output_mode(void)
 	reset_counters();
 	eff_res_w = 2560;
 	eff_res_h = 1440;
-	emit_signal(&output.events.commit, NULL);
+	struct wlr_output_state state = { .committed = WLR_OUTPUT_STATE_MODE };
+	struct wlr_output_event_commit event = { .state = &state };
+	emit_signal(&output.events.commit, &event);
 
 	assert(configure_count == 1);
 	assert(last_configure_w == 2560);
 	assert(last_configure_h == 1440);
+
+	/* A frame changes nothing for it */
+	state.committed = WLR_OUTPUT_STATE_BUFFER;
+	emit_signal(&output.events.commit, &event);
+	assert(configure_count == 1);
+
+	/* The output is moved in the layout: so is the surface */
+	stub_output_box = (struct wlr_box){ 1920, 40, 2560, 1440 };
+	emit_signal(&g_layout.events.change, NULL);
+	assert(scene_tree.node.x == 1920 && scene_tree.node.y == 40);
+	stub_output_box = (struct wlr_box){0};
 
 	emit_signal(&lock_surface.events.destroy, NULL);
 	emit_signal(&lock.events.unlock, NULL);
@@ -1552,6 +1629,7 @@ main(void)
 	test_lock_surface_at();
 	test_double_lock_rejected();
 	test_unlock_with_focused_view_and_keyboard();
+	test_unlock_with_internal_view();
 	test_unlock_no_focused_view();
 	test_unlock_focused_view_no_keyboard();
 	test_lock_destroy_while_locked();

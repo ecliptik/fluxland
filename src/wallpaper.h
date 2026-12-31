@@ -41,7 +41,8 @@ void wm_wallpaper_destroy(struct wm_wallpaper *wp);
 void wm_wallpaper_switch(struct wm_wallpaper *wp, int workspace_index);
 
 /*
- * Reload wallpaper images from config (called on reconfigure).
+ * Follow the config, the style and the outputs as they are now (called on
+ * reconfigure).  Only what changed is loaded and drawn again.
  */
 void wm_wallpaper_reload(struct wm_wallpaper *wp);
 

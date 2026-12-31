@@ -48,6 +48,8 @@ static bool perf_decoration_inited;
 #define DEFAULT_HANDLE_HEIGHT 6
 #define DEFAULT_BORDER_WIDTH 1
 #define DEFAULT_GRIP_WIDTH 20
+/* What window.roundCorners cuts from is this large (render.c corner_masks) */
+#define CORNER_SIZE 8
 #define DEFAULT_BUTTON_SIZE 12
 #define BUTTON_PADDING 4
 
@@ -514,6 +516,15 @@ tab_icon_width(struct wm_decoration *deco, struct wm_view *v, int w, int h)
 	return isize + 2;
 }
 
+/* session.tabPadding: left empty at each side of a tab's text, half of it
+ * (TextButton::setTextPadding) */
+static int
+tab_text_pad(struct wm_decoration *deco)
+{
+	struct wm_config *cfg = deco->server ? deco->server->config : NULL;
+	return cfg ? cfg->tab_padding / 2 : 0;
+}
+
 /*
  * A row of tabs as FbTk::Container lays out IconButtons: len long each
  * (the last ones a pixel longer when shared out), borders between them
@@ -558,12 +569,14 @@ draw_tab_row(cairo_t *cr, struct wm_decoration *deco,
 			cairo_paint(cr);
 			cairo_restore(cr);
 		}
+		int pad = tab_text_pad(deco);
 		draw_label_text(cr, v->title ? v->title : "",
 			f ? &style->window_label_focus_font :
 			&style->window_label_unfocus_font,
 			f ? &style->window_label_focus_text_color :
 			&style->window_label_unfocus_text_color,
-			style->window_justify, x + icon_w, 0, w - icon_w, row_h);
+			style->window_justify, x + icon_w + pad, 0,
+			w - icon_w - 2 * pad, row_h);
 	}
 }
 
@@ -733,6 +746,9 @@ style_border_width(const struct wm_style *style)
 
 /* --- Decoration create --- */
 
+static bool view_is_fixed_size(struct wm_view *view);
+static void configure_buttons_from_config(struct wm_decoration *deco);
+
 struct wm_decoration *
 wm_decoration_create(struct wm_view *view, struct wm_style *style)
 {
@@ -804,17 +820,22 @@ wm_decoration_create(struct wm_view *view, struct wm_style *style)
 	deco->sep_bottom = wlr_scene_rect_create(deco->tree, 1, 1,
 		border_color);
 
-	/* Rounded border frame (initially disabled) */
-	deco->border_frame = wlr_scene_buffer_create(deco->tree, NULL);
+	/* Round corners of the border (initially disabled) */
+	deco->border_frame = wlr_scene_tree_create(deco->tree);
 	if (deco->border_frame) {
+		for (int i = 0; i < 4; i++)
+			deco->border_corners[i] = wlr_scene_buffer_create(
+				deco->border_frame, NULL);
 		wlr_scene_node_set_enabled(&deco->border_frame->node, false);
 	}
 
 	/* Focus border overlay (initially disabled) */
-	deco->focus_border_buf = wlr_scene_buffer_create(deco->tree, NULL);
-	if (deco->focus_border_buf) {
-		wlr_scene_node_set_enabled(
-			&deco->focus_border_buf->node, false);
+	deco->focus_border = wlr_scene_tree_create(deco->tree);
+	if (deco->focus_border) {
+		for (int i = 0; i < 4; i++)
+			deco->focus_border_sides[i] = wlr_scene_rect_create(
+				deco->focus_border, 1, 1, border_color);
+		wlr_scene_node_set_enabled(&deco->focus_border->node, false);
 	}
 
 	/* Create titlebar tree */
@@ -848,15 +869,8 @@ wm_decoration_create(struct wm_view *view, struct wm_style *style)
 	}
 
 	/* Button layout from config or defaults */
-	const char *left_str = "Stick";
-	const char *right_str = "Minimize Maximize Close";
-	if (view->server->config) {
-		if (view->server->config->titlebar_left)
-			left_str = view->server->config->titlebar_left;
-		if (view->server->config->titlebar_right)
-			right_str = view->server->config->titlebar_right;
-	}
-	wm_decoration_configure_buttons(deco, left_str, right_str);
+	deco->fixed_size = view_is_fixed_size(view);
+	configure_buttons_from_config(deco);
 
 	/* Render initial state */
 	wm_decoration_update(deco, style);
@@ -885,20 +899,23 @@ wm_decoration_destroy(struct wm_decoration *decoration)
 
 /* --- Border frame (round corners) --- */
 
-/* The border as one surface, to be cut at the corners */
+/* The part at (x, y), w by h, of the border of an outer_w by outer_h frame:
+ * to be cut at the corners */
 static cairo_surface_t *
-render_border_frame(int outer_w, int outer_h, int border_width,
-	const struct wm_color *color)
+render_border_piece(int outer_w, int outer_h, int border_width,
+	const struct wm_color *color, int x, int y, int w, int h)
 {
-	if (outer_w <= 0 || outer_h <= 0 || border_width <= 0)
+	if (outer_w <= 0 || outer_h <= 0 || border_width <= 0 || w <= 0 ||
+	    h <= 0)
 		return NULL;
 	cairo_surface_t *surface = cairo_image_surface_create(
-		CAIRO_FORMAT_ARGB32, outer_w, outer_h);
+		CAIRO_FORMAT_ARGB32, w, h);
 	if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
 		cairo_surface_destroy(surface);
 		return NULL;
 	}
 	cairo_t *cr = cairo_create(surface);
+	cairo_translate(cr, -x, -y);
 	cairo_set_source_rgba(cr, color->r / 255.0, color->g / 255.0,
 		color->b / 255.0, color->a / 255.0);
 	int bw = border_width;
@@ -955,29 +972,56 @@ render_borders(struct wm_decoration *deco, struct wm_style *style,
 	wm_color_to_float4(color, c);
 	int bw = g->bw;
 
-	/* Round corners: the border drawn whole and cut as the rest */
+	/* Round corners: an image for each corner, cut as the rest, and the
+	 * rects between them.  (An image of the whole border would be as
+	 * large as the window, for a few pixels.) */
 	cut_at(deco, style, g, g->fx, g->fy);
 	bool rounded = deco->cut_corners != 0 && deco->border_frame && bw > 0;
+	int cs = 0;	/* the side of a corner's image */
 	if (rounded) {
-		set_buffer(deco->border_frame, deco_buffer(deco,
-			render_border_frame(g->fw, g->fh, bw, color)),
-			g->fx, g->fy);
-	} else if (deco->border_frame) {
-		wlr_scene_node_set_enabled(&deco->border_frame->node, false);
+		cs = bw > CORNER_SIZE ? bw : CORNER_SIZE;
+		/* Too small to have four: all of it in the first */
+		bool whole = g->fw < 2 * cs || g->fh < 2 * cs;
+		for (int i = 0; i < 4; i++) {
+			int x = !whole && (i & 1) ? g->fw - cs : 0;
+			int y = !whole && (i & 2) ? g->fh - cs : 0;
+			cairo_surface_t *s = whole && i > 0 ? NULL :
+				render_border_piece(g->fw, g->fh, bw, color,
+					x, y, whole ? g->fw : cs,
+					whole ? g->fh : cs);
+			cut_at(deco, style, g, g->fx + x, g->fy + y);
+			set_buffer(deco->border_corners[i],
+				deco_buffer(deco, s), g->fx + x, g->fy + y);
+		}
+		if (whole)
+			bw = 0;
 	}
-	bool edges = bw > 0 && !rounded;
-	set_rect(deco->border_top, c, g->fx, g->fy, edges ? g->fw : 0, bw);
-	set_rect(deco->border_bottom, c, g->fx, g->fy + g->fh - bw,
-		edges ? g->fw : 0, bw);
-	set_rect(deco->border_left, c, g->fx, g->fy, edges ? bw : 0, g->fh);
-	set_rect(deco->border_right, c, g->fx + g->fw - bw, g->fy,
-		edges ? bw : 0, g->fh);
+	if (deco->border_frame)
+		wlr_scene_node_set_enabled(&deco->border_frame->node, rounded);
+	set_rect(deco->border_top, c, g->fx + cs, g->fy, g->fw - 2 * cs, bw);
+	set_rect(deco->border_bottom, c, g->fx + cs, g->fy + g->fh - bw,
+		g->fw - 2 * cs, bw);
+	set_rect(deco->border_left, c, g->fx, g->fy + cs, bw,
+		g->fh - 2 * cs);
+	set_rect(deco->border_right, c, g->fx + g->fw - bw, g->fy + cs, bw,
+		g->fh - 2 * cs);
+	bw = g->bw;
 
 	/* The titlebar's and handle's border lines */
 	set_rect(deco->sep_top, c, g->content_x, g->content_y - bw,
 		g->titlebar && !deco->shaded ? g->cw : 0, bw);
 	set_rect(deco->sep_bottom, c, g->handle_x, g->handle_y - bw,
 		g->handle ? g->cw : 0, bw);
+}
+
+/* The titlebar's text, or its tabs */
+static void
+render_title_label(struct wm_decoration *deco, struct wm_style *style,
+	const struct frame_geom *g)
+{
+	cut_at(deco, style, g, g->title_x + g->label_x, g->title_y + g->bevel);
+	set_buffer(deco->label_buf, render_label(deco, style, g), g->label_x,
+		g->bevel);
 }
 
 static void
@@ -1025,9 +1069,7 @@ render_titlebar(struct wm_decoration *deco, struct wm_style *style,
 		}
 	}
 
-	cut_at(deco, style, g, g->title_x + g->label_x, g->title_y + g->bevel);
-	set_buffer(deco->label_buf, render_label(deco, style, g), g->label_x,
-		g->bevel);
+	render_title_label(deco, style, g);
 }
 
 static void
@@ -1069,33 +1111,25 @@ static void
 render_decoration_focus_border(struct wm_decoration *deco,
 	struct wm_style *style, const struct frame_geom *g)
 {
-	if (!deco->focus_border_buf)
+	if (!deco->focus_border)
 		return;
 	int fbw = style->window_focus_border_width;
 	if (!deco->focused || fbw <= 0 || !g->titlebar) {
-		wlr_scene_node_set_enabled(&deco->focus_border_buf->node,
-			false);
+		wlr_scene_node_set_enabled(&deco->focus_border->node, false);
 		return;
 	}
-	int w = g->fw + 2 * fbw, h = g->fh + 2 * fbw;
-	cairo_surface_t *surface =
-		cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-	if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-		cairo_surface_destroy(surface);
-		return;
-	}
-	cairo_t *cr = cairo_create(surface);
-	const struct wm_color *c = &style->window_focus_border_color;
-	cairo_set_source_rgba(cr, c->r / 255.0, c->g / 255.0, c->b / 255.0,
-		c->a / 255.0);
-	cairo_rectangle(cr, 0, 0, w, h);
-	cairo_rectangle(cr, fbw, fbw, g->fw, g->fh);
-	cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
-	cairo_fill(cr);
-	cairo_destroy(cr);
-	set_buffer(deco->focus_border_buf, wlr_buffer_from_cairo(surface),
-		g->fx - fbw, g->fy - fbw);
-	wlr_scene_node_raise_to_top(&deco->focus_border_buf->node);
+	float c[4];
+	wm_color_to_float4(&style->window_focus_border_color, c);
+	int w = g->fw + 2 * fbw;
+	struct wlr_scene_rect **side = deco->focus_border_sides;
+	set_rect(side[0], c, 0, 0, w, fbw);
+	set_rect(side[1], c, 0, fbw + g->fh, w, fbw);
+	set_rect(side[2], c, 0, fbw, fbw, g->fh);
+	set_rect(side[3], c, fbw + g->fw, fbw, fbw, g->fh);
+	wlr_scene_node_set_position(&deco->focus_border->node, g->fx - fbw,
+		g->fy - fbw);
+	wlr_scene_node_set_enabled(&deco->focus_border->node, true);
+	wlr_scene_node_raise_to_top(&deco->focus_border->node);
 }
 
 static void
@@ -1112,6 +1146,9 @@ layout_and_render(struct wm_decoration *deco, struct wm_style *style)
 	render_decoration_handle(deco, style, &g);
 	render_decoration_ext_tabs(deco, style, &g);
 	render_decoration_focus_border(deco, style, &g);
+
+	/* The frame may be of another size now (SetDecor, another style) */
+	wm_view_place_content(deco->view);
 }
 
 /* --- Public API --- */
@@ -1144,6 +1181,19 @@ wm_decoration_update(struct wm_decoration *decoration,
 }
 
 void
+wm_decoration_update_title(struct wm_decoration *decoration,
+	struct wm_style *style)
+{
+	if (!decoration || !style)
+		return;
+	struct frame_geom g;
+	frame_geometry(decoration, style, &g);
+	if (g.titlebar && g.th > 0)
+		render_title_label(decoration, style, &g);
+	render_decoration_ext_tabs(decoration, style, &g);
+}
+
+void
 wm_decoration_refresh_geometry(struct wm_decoration *decoration,
 	struct wm_style *style)
 {
@@ -1156,13 +1206,24 @@ wm_decoration_refresh_geometry(struct wm_decoration *decoration,
 		return;
 	}
 
+	/* It may have become of one size, or stopped being */
+	bool fixed = view_is_fixed_size(decoration->view);
+	bool buttons_changed = fixed != decoration->fixed_size;
+	if (buttons_changed) {
+		decoration->fixed_size = fixed;
+		configure_buttons_from_config(decoration);
+	}
+
 	struct wlr_box geo;
 	wm_view_content_geometry(decoration->view, &geo);
-	if (geo.width > 0 && geo.height > 0 &&
-	    (geo.width != decoration->content_width ||
-	     geo.height != decoration->content_height)) {
-		decoration->content_width = geo.width;
-		decoration->content_height = geo.height;
+	if (buttons_changed ||
+	    (geo.width > 0 && geo.height > 0 &&
+	     (geo.width != decoration->content_width ||
+	      geo.height != decoration->content_height))) {
+		if (geo.width > 0 && geo.height > 0) {
+			decoration->content_width = geo.width;
+			decoration->content_height = geo.height;
+		}
 		layout_and_render(decoration, style);
 	}
 }
@@ -1178,6 +1239,52 @@ wm_decoration_set_focused(struct wm_decoration *decoration,
 	wm_decoration_update(decoration, style);
 }
 
+/* Take the buttons of a type out of a list (their nodes are already gone) */
+static void
+drop_buttons(struct wm_decor_button **buttons, int *count,
+	enum wm_button_type type)
+{
+	int kept = 0;
+	for (int i = 0; i < *count; i++)
+		if ((*buttons)[i].type != type)
+			(*buttons)[kept++] = (*buttons)[i];
+	*count = kept;
+	if (kept == 0) {
+		free(*buttons);
+		*buttons = NULL;
+	}
+}
+
+/*
+ * Whether the window is of one size: its minimum and maximum the same, as
+ * Fluxbox's FluxboxWindow::isResizable finds out.  Real Fluxbox leaves such
+ * a window's maximize button off (a dialog that can't grow can't be
+ * maximized).
+ */
+static bool
+view_is_fixed_size(struct wm_view *view)
+{
+	struct wm_size_hints h;
+	wm_view_size_hints(view, &h);
+	return h.min_w > 0 && h.min_h > 0 && h.min_w == h.max_w &&
+		h.min_h == h.max_h;
+}
+
+/* The titlebar buttons the config asks for (session.screen0.titlebar.*) */
+static void
+configure_buttons_from_config(struct wm_decoration *deco)
+{
+	const char *left_str = "Stick";
+	const char *right_str = "Minimize Maximize Close";
+	if (deco->view->server->config) {
+		if (deco->view->server->config->titlebar_left)
+			left_str = deco->view->server->config->titlebar_left;
+		if (deco->view->server->config->titlebar_right)
+			right_str = deco->view->server->config->titlebar_right;
+	}
+	wm_decoration_configure_buttons(deco, left_str, right_str);
+}
+
 void
 wm_decoration_configure_buttons(struct wm_decoration *decoration,
 	const char *left_str, const char *right_str)
@@ -1186,14 +1293,47 @@ wm_decoration_configure_buttons(struct wm_decoration *decoration,
 		return;
 	}
 
-	/* Free old buttons (but not their scene nodes, we'll recreate) */
-	free(decoration->buttons_left);
-	free(decoration->buttons_right);
+	/* The old buttons and their scene nodes (made again when drawn) */
+	for (int side = 0; side < 2; side++) {
+		struct wm_decor_button *old = side ?
+			decoration->buttons_right : decoration->buttons_left;
+		int count = side ? decoration->buttons_right_count :
+			decoration->buttons_left_count;
+		for (int i = 0; i < count; i++)
+			if (old[i].node)
+				wlr_scene_node_destroy(&old[i].node->node);
+		free(old);
+	}
 
 	decoration->buttons_left = parse_button_layout(left_str,
 		&decoration->buttons_left_count);
 	decoration->buttons_right = parse_button_layout(right_str,
 		&decoration->buttons_right_count);
+
+	/* A window that can't be resized can't be maximized: no button */
+	if (decoration->fixed_size) {
+		drop_buttons(&decoration->buttons_left,
+			&decoration->buttons_left_count, WM_BUTTON_MAXIMIZE);
+		drop_buttons(&decoration->buttons_right,
+			&decoration->buttons_right_count, WM_BUTTON_MAXIMIZE);
+	}
+
+	/* Motif's decorations name the buttons it wants, as to Fluxbox */
+	if (decoration->view && decoration->view->motif_buttons_set) {
+		static const struct { enum wm_button_type type; uint32_t bit; }
+		wants[] = {
+			{ WM_BUTTON_MENUICON, 16 }, { WM_BUTTON_ICONIFY, 32 },
+			{ WM_BUTTON_MAXIMIZE, 64 },
+		};
+		for (size_t i = 0; i < sizeof(wants) / sizeof(wants[0]); i++) {
+			if (decoration->view->motif_decor & wants[i].bit)
+				continue;
+			drop_buttons(&decoration->buttons_left,
+				&decoration->buttons_left_count, wants[i].type);
+			drop_buttons(&decoration->buttons_right,
+				&decoration->buttons_right_count, wants[i].type);
+		}
+	}
 }
 
 struct wm_decor_button *
@@ -1222,6 +1362,60 @@ wm_decoration_button_at(struct wm_decoration *decoration, double x, double y)
 	return NULL;
 }
 
+bool
+wm_decoration_has_titlebar(struct wm_decoration *decoration)
+{
+	return decoration && preset_has_titlebar(decoration->preset);
+}
+
+/*
+ * session.screen0.gripMargin: a bottom corner of the frame can be taken by
+ * its grip from this many pixels outside too, along the grip's length to
+ * the side and up; the border there is then the grip's. fx, fy: from the
+ * frame's corner.
+ */
+static enum wm_decor_region
+grip_near(struct wm_decoration *deco, const struct frame_geom *g,
+	double fx, double fy)
+{
+	struct wm_config *cfg = deco->server ? deco->server->config : NULL;
+	int margin = cfg ? cfg->grip_margin : 0;
+	struct wm_view *view = deco->view;
+	if (margin <= 0 || deco->preset != WM_DECOR_NORMAL || deco->shaded ||
+	    deco->fixed_size ||
+	    (view && (view->maximized || view->fullscreen)))
+		return WM_DECOR_REGION_NONE;
+
+	if (fx < -margin || fx >= g->fw + margin || fy >= g->fh + margin)
+		return WM_DECOR_REGION_NONE;
+	bool right = fx >= g->fw / 2.0;
+	double in = right ? g->fw - fx : fx;	/* from the near side */
+	double up = g->fh - fy;			/* from the bottom */
+	int length = g->gw + g->bw;
+	int row = g->bw + (g->handle ? g->hh + g->bw : 0);
+	if ((up <= row && in < length) || (in <= g->bw && up < length))
+		return right ? WM_DECOR_REGION_GRIP_RIGHT :
+			WM_DECOR_REGION_GRIP_LEFT;
+	return WM_DECOR_REGION_NONE;
+}
+
+bool
+wm_decoration_in_grip_margin(struct wm_decoration *decoration,
+	double x, double y)
+{
+	int lx, ly;
+	if (!decoration || !decoration->tree ||
+	    !wlr_scene_node_coords(&decoration->tree->node, &lx, &ly))
+		return false;	/* hidden, or its window is */
+	struct frame_geom g;
+	frame_geometry(decoration, decoration->server ?
+		decoration->server->style : NULL, &g);
+	double fx = x - g.fx, fy = y - g.fy;
+	if (fx >= 0 && fy >= 0 && fx < g.fw && fy < g.fh)
+		return false;
+	return grip_near(decoration, &g, fx, fy) != WM_DECOR_REGION_NONE;
+}
+
 enum wm_decor_region
 wm_decoration_region_at(struct wm_decoration *decoration, double x, double y)
 {
@@ -1238,6 +1432,9 @@ wm_decoration_region_at(struct wm_decoration *decoration, double x, double y)
 		return WM_DECOR_REGION_LABEL;
 
 	double fx = x - g.fx, fy = y - g.fy;
+	enum wm_decor_region grip = grip_near(decoration, &g, fx, fy);
+	if (grip != WM_DECOR_REGION_NONE)
+		return grip;
 	if (fx < 0 || fy < 0 || fx >= g.fw || fy >= g.fh)
 		return WM_DECOR_REGION_NONE;
 	if (wm_decoration_button_at(decoration, x, y))
@@ -1342,7 +1539,8 @@ wm_decoration_tooltip_at(struct wm_decoration *decoration, double x,
 	frame_geometry(decoration, style, &g);
 	int len = g.ext_tabs && g.tabs_vertical ? h : w;
 	int thick = g.ext_tabs && g.tabs_vertical ? w : h;
-	int room = len - tab_icon_width(decoration, v, len, thick) - 4;
+	int room = len - tab_icon_width(decoration, v, len, thick) - 4 -
+		(idx >= 0 ? 2 * tab_text_pad(decoration) : 0);
 	bool f = decoration->focused && tab_is_current(decoration, v);
 	const char *title = v->title ? v->title : "";
 	return wm_measure_text_width(title, f ?
@@ -1431,6 +1629,9 @@ wm_decoration_set_shaded(struct wm_decoration *decoration,
 	if (!decoration || decoration->shaded == shaded) {
 		return;
 	}
+	/* (There is no titlebar to roll a fullscreen window up into) */
+	if (shaded && decoration->view && decoration->view->fullscreen)
+		return;
 
 	decoration->shaded = shaded;
 
@@ -1523,15 +1724,24 @@ handle_xdg_decoration_destroy(struct wl_listener *listener, void *data)
 }
 
 /*
- * Always server-side. The mode goes out with a configure, which an
- * xdg_surface may only get from its initial commit on.
+ * Server-side, unless the window asks to draw its own (Electron's frameless
+ * windows do: Discord).  Then it is told so, and gets none of ours.  The
+ * mode goes out with a configure, which an xdg_surface may only get from its
+ * initial commit on.
  */
 static void
 xdg_decoration_send_mode(struct wm_xdg_decoration *deco)
 {
-	if (!deco->wlr_decoration->toplevel->base->initialized)
+	struct wlr_xdg_toplevel *toplevel = deco->wlr_decoration->toplevel;
+	if (!toplevel->base->initialized)
 		return;
+
+	bool client_side = deco->wlr_decoration->requested_mode ==
+		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+	wm_view_set_client_decorated(wm_view_from_surface(deco->server,
+		toplevel->base->surface), client_side);
 	wlr_xdg_toplevel_decoration_v1_set_mode(deco->wlr_decoration,
+		client_side ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE :
 		WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
 }
 
@@ -1587,6 +1797,67 @@ handle_new_xdg_decoration(struct wl_listener *listener, void *data)
 	xdg_decoration_send_mode(deco);
 }
 
+/* --- KDE server-decoration protocol (GTK3, older Qt) --- */
+
+struct wm_kde_decoration {
+	struct wm_server *server;
+	struct wlr_server_decoration *wlr_decoration;
+	struct wl_listener mode;
+	struct wl_listener destroy;
+};
+
+/* Whether the window is framed by us follows the mode it was given: only
+ * server-side is ours to draw (client-side, or none at all, is not) */
+static void
+kde_decoration_apply(struct wm_kde_decoration *kd)
+{
+	struct wm_view *view = wm_view_from_surface(kd->server,
+		kd->wlr_decoration->surface);
+	if (view)
+		wm_view_set_client_decorated(view, kd->wlr_decoration->mode !=
+			WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+}
+
+static void
+handle_kde_decoration_mode(struct wl_listener *listener, void *data)
+{
+	struct wm_kde_decoration *kd = wl_container_of(listener, kd, mode);
+	kde_decoration_apply(kd);
+}
+
+static void
+handle_kde_decoration_destroy(struct wl_listener *listener, void *data)
+{
+	struct wm_kde_decoration *kd = wl_container_of(listener, kd, destroy);
+	wl_list_remove(&kd->mode.link);
+	wl_list_remove(&kd->destroy.link);
+	free(kd);
+}
+
+/* The listener for new ones, with the server it belongs to */
+struct wm_kde_listener {
+	struct wm_server *server;
+	struct wl_listener new_decoration;
+};
+static struct wm_kde_listener *kde_listener;
+
+static void
+handle_new_kde_decoration(struct wl_listener *listener, void *data)
+{
+	struct wm_kde_listener *kl =
+		wl_container_of(listener, kl, new_decoration);
+	struct wm_kde_decoration *kd = calloc(1, sizeof(*kd));
+	if (!kd)
+		return;
+	kd->server = kl->server;
+	kd->wlr_decoration = data;
+	kd->mode.notify = handle_kde_decoration_mode;
+	wl_signal_add(&kd->wlr_decoration->events.mode, &kd->mode);
+	kd->destroy.notify = handle_kde_decoration_destroy;
+	wl_signal_add(&kd->wlr_decoration->events.destroy, &kd->destroy);
+	kde_decoration_apply(kd);
+}
+
 void
 wm_xdg_decoration_init(struct wm_server *server)
 {
@@ -1608,10 +1879,21 @@ wm_xdg_decoration_init(struct wm_server *server)
 	 */
 	server->kde_decoration_mgr =
 		wlr_server_decoration_manager_create(server->wl_display);
-	if (server->kde_decoration_mgr)
+	if (server->kde_decoration_mgr) {
 		wlr_server_decoration_manager_set_default_mode(
 			server->kde_decoration_mgr,
 			WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+		/* A window that asks for it this way (GTK3 does) is framed by
+		 * us, as one that asks through xdg-decoration is */
+		kde_listener = calloc(1, sizeof(*kde_listener));
+		if (kde_listener) {
+			kde_listener->server = server;
+			kde_listener->new_decoration.notify =
+				handle_new_kde_decoration;
+			wl_signal_add(&server->kde_decoration_mgr->events
+				.new_decoration, &kde_listener->new_decoration);
+		}
+	}
 }
 
 void
@@ -1619,4 +1901,9 @@ wm_xdg_decoration_finish(struct wm_server *server)
 {
 	if (server->xdg_decoration_mgr)
 		wl_list_remove(&server->new_xdg_decoration.link);
+	if (kde_listener) {
+		wl_list_remove(&kde_listener->new_decoration.link);
+		free(kde_listener);
+		kde_listener = NULL;
+	}
 }

@@ -16,7 +16,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -60,8 +62,8 @@ static const struct wl_registry_listener registry_listener = {
 };
 
 /* Build paths relative to a base test directory */
-static char test_base[512];
-static char test_runtime[512];
+static char test_base[64];
+static char test_runtime[128];
 static char test_config_home[512];
 static char test_config_dir[512];
 static char test_init_file[512];
@@ -127,6 +129,25 @@ cleanup(void)
 }
 
 /*
+ * Does the socket take connections? Its file is there a moment before that,
+ * between the compositor's bind() and listen().
+ */
+static bool
+socket_ready(const char *path)
+{
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	if (strlen(path) >= sizeof(addr.sun_path))
+		return false;
+	strcpy(addr.sun_path, path);
+	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0)
+		return false;
+	bool ready = connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
+	close(fd);
+	return ready;
+}
+
+/*
  * Wait for a Wayland socket to appear in the runtime dir.
  * Returns the socket name (static buffer) or NULL on timeout.
  */
@@ -141,7 +162,7 @@ wait_for_socket(int timeout_us)
 			char path[512];
 			snprintf(path, sizeof(path), "%s/wayland-%d",
 				 test_runtime, i);
-			if (access(path, F_OK) == 0) {
+			if (socket_ready(path)) {
 				snprintf(socket_name, sizeof(socket_name),
 					 "wayland-%d", i);
 				return socket_name;
@@ -199,8 +220,9 @@ main(void)
 		setenv("FLUXLAND_CONFIG_DIR", test_config_dir, 1);
 
 		/* Redirect stdout/stderr to /dev/null to reduce noise */
-		freopen("/dev/null", "w", stdout);
-		freopen("/dev/null", "w", stderr);
+		if (!freopen("/dev/null", "w", stdout) ||
+		    !freopen("/dev/null", "w", stderr))
+			_exit(127);
 
 		execl(compositor_bin, "fluxland", (char *)NULL);
 		/* If exec fails, exit with a distinguishable code */

@@ -37,11 +37,15 @@
 
 /* --- Helper: get output for slit --- */
 
-/* The slit's head (session.screen0.slit.onhead, from 1) */
+/* The slit's output: slit.onoutput while that monitor is there, else its
+ * head (session.screen0.slit.onhead, from 1) */
 static struct wm_output *
 get_slit_output(struct wm_slit *slit)
 {
-	return wm_output_by_head(slit->server, slit->on_head);
+	struct wm_config *config = slit->server->config;
+	struct wm_output *named = config ?
+		wm_output_by_name(slit->server, config->slit_on_output) : NULL;
+	return named ? named : wm_output_by_head(slit->server, slit->on_head);
 }
 
 /* --- Slit positioning --- */
@@ -155,12 +159,24 @@ slit_layout_clients(struct wm_slit *slit)
 
 /* --- Auto-hide timer callback --- */
 
+/* Hide the slit in a while, unless the pointer is on it by then */
+static void
+slit_arm_hide(struct wm_slit *slit)
+{
+	if (!slit->auto_hide || slit->hidden || slit->pointer_in ||
+	    slit->hide_pending || !slit->hide_timer)
+		return;
+	slit->hide_pending = true;
+	wl_event_source_timer_update(slit->hide_timer, WM_SLIT_HIDE_DELAY_MS);
+}
+
 static int
 slit_hide_timer_cb(void *data)
 {
 	struct wm_slit *slit = data;
 
-	if (slit->auto_hide && !slit->hidden) {
+	slit->hide_pending = false;
+	if (slit->auto_hide && !slit->hidden && !slit->pointer_in) {
 		slit->hidden = true;
 		if (slit->scene_tree) {
 			wlr_scene_node_set_enabled(
@@ -283,10 +299,67 @@ slit_load_slitlist(struct wm_slit *slit, const char *path)
 	wlr_log(WLR_INFO, "slit: loaded slitlist with %d entries", i);
 }
 
+/*
+ * The docked clients take their places in the list, which keeps the names
+ * of the ones that aren't here (now): a client with no line of its own is
+ * put after the one it follows in the slit. True when the list changed.
+ */
+static bool
+slit_merge_slitlist(struct wm_slit *slit)
+{
+	int max = slit->slitlist_count;
+	struct wm_slit_client *client;
+	wl_list_for_each(client, &slit->clients, link)
+		max++;
+	if (max == 0)
+		return false;
+	char **list = calloc(max, sizeof(*list));
+	bool *used = calloc(max, sizeof(*used));
+	if (!list || !used) {
+		free(list);
+		free(used);
+		return false;
+	}
+	int count = slit->slitlist_count, prev = -1;
+	if (count > 0)
+		memcpy(list, slit->slitlist, count * sizeof(*list));
+
+	bool changed = false;
+	wl_list_for_each(client, &slit->clients, link) {
+		const char *name = slit_client_name(client);
+		if (!name || !*name)
+			continue;
+		int i = 0;
+		while (i < count && (used[i] || strcmp(list[i], name) != 0))
+			i++;
+		if (i == count) {
+			char *copy = strdup(name);
+			if (!copy)
+				break;
+			i = prev + 1;
+			memmove(&list[i + 1], &list[i],
+				(count - i) * sizeof(*list));
+			memmove(&used[i + 1], &used[i],
+				(count - i) * sizeof(*used));
+			list[i] = copy;
+			count++;
+			changed = true;
+		}
+		used[i] = true;
+		prev = i;
+	}
+	free(used);
+	free(slit->slitlist);
+	slit->slitlist = list;
+	slit->slitlist_count = count;
+	return changed;
+}
+
+/* Remember the order of the clients, for the next time they start */
 static void
 slit_save_slitlist(struct wm_slit *slit, const char *path)
 {
-	if (!path)
+	if (!path || !slit_merge_slitlist(slit))
 		return;
 
 	FILE *fp = fopen_config(path, "w");
@@ -296,13 +369,8 @@ slit_save_slitlist(struct wm_slit *slit, const char *path)
 		return;
 	}
 
-	struct wm_slit_client *client;
-	wl_list_for_each(client, &slit->clients, link) {
-		const char *name = slit_client_name(client);
-		if (name) {
-			fprintf(fp, "%s\n", name);
-		}
-	}
+	for (int i = 0; i < slit->slitlist_count; i++)
+		fprintf(fp, "%s\n", slit->slitlist[i]);
 
 	fclose(fp);
 }
@@ -464,6 +532,42 @@ handle_slit_client_unmap(struct wl_listener *listener, void *data)
 }
 
 static void
+slit_client_listen(struct wm_slit_client *client)
+{
+	struct wlr_surface *surface = client->xsurface->surface;
+	if (client->listening || !surface)
+		return;
+	client->map.notify = handle_slit_client_map;
+	wl_signal_add(&surface->events.map, &client->map);
+	client->unmap.notify = handle_slit_client_unmap;
+	wl_signal_add(&surface->events.unmap, &client->unmap);
+	client->listening = true;
+}
+
+static void
+slit_client_unlisten(struct wm_slit_client *client)
+{
+	if (!client->listening)
+		return;
+	wl_list_remove(&client->map.link);
+	wl_list_remove(&client->unmap.link);
+	client->listening = false;
+}
+
+/* The X window is withdrawn: its wl_surface goes, and it may be mapped
+ * again with another (wm_slit_add_client(), which finds this client) */
+static void
+handle_slit_client_dissociate(struct wl_listener *listener, void *data)
+{
+	struct wm_slit_client *client =
+		wl_container_of(listener, client, dissociate);
+
+	slit_client_unlisten(client);
+	if (client->mapped)
+		handle_slit_client_unmap(&client->unmap, NULL);
+}
+
+static void
 handle_slit_client_destroy(struct wl_listener *listener, void *data)
 {
 	struct wm_slit_client *client =
@@ -605,17 +709,16 @@ wm_slit_destroy(struct wm_slit *slit)
 		return;
 	}
 
-	/* Save slitlist before destroying */
-	if (slit->server->config && slit->server->config->slitlist_file &&
-	    slit->client_count > 0) {
-		slit_save_slitlist(slit,
-			slit->server->config->slitlist_file);
-	}
 	slit_free_slitlist(slit);
 
 	/* Remove all clients */
 	struct wm_slit_client *client, *tmp;
 	wl_list_for_each_safe(client, tmp, &slit->clients, link) {
+		/* The view is still there: its tree outlives the slit's */
+		if (client->type == WM_SLIT_CLIENT_NATIVE &&
+		    client->scene_tree && slit->scene_tree)
+			wlr_scene_node_reparent(&client->scene_tree->node,
+				slit->scene_tree->node.parent);
 		wm_slit_remove_client(client);
 	}
 
@@ -637,7 +740,21 @@ wm_slit_add_client(struct wm_slit *slit, void *surface)
 		return NULL;
 	}
 
-	struct wm_slit_client *client = calloc(1, sizeof(*client));
+	struct wm_slit_client *client;
+#ifdef WM_HAS_XWAYLAND
+	/* Withdrawn and mapped again: in the place it had */
+	wl_list_for_each(client, &slit->clients, link) {
+		if (client->type != WM_SLIT_CLIENT_XWAYLAND ||
+		    client->xsurface != surface)
+			continue;
+		slit_client_listen(client);
+		if (!client->mapped)
+			handle_slit_client_map(&client->map, NULL);
+		return client;
+	}
+#endif
+
+	client = calloc(1, sizeof(*client));
 	if (!client) {
 		return NULL;
 	}
@@ -653,11 +770,10 @@ wm_slit_add_client(struct wm_slit *slit, void *surface)
 	client->height = xsurface->height > 0 ? xsurface->height : 64;
 
 	/* Listen for surface lifecycle events */
-	client->map.notify = handle_slit_client_map;
-	wl_signal_add(&xsurface->surface->events.map, &client->map);
+	slit_client_listen(client);
 
-	client->unmap.notify = handle_slit_client_unmap;
-	wl_signal_add(&xsurface->surface->events.unmap, &client->unmap);
+	client->dissociate.notify = handle_slit_client_dissociate;
+	wl_signal_add(&xsurface->events.dissociate, &client->dissociate);
 
 	client->destroy.notify = handle_slit_client_destroy;
 	wl_signal_add(&xsurface->events.destroy, &client->destroy);
@@ -677,11 +793,8 @@ wm_slit_add_client(struct wm_slit *slit, void *surface)
 
 	slit->client_count++;
 
-	/* Save updated slitlist */
-	if (slit->server->config && slit->server->config->slitlist_file) {
-		slit_save_slitlist(slit,
-			slit->server->config->slitlist_file);
-	}
+	if (slit->server->config)
+		slit_save_slitlist(slit, slit->server->config->slitlist_file);
 
 	wlr_log(WLR_INFO, "slit: added client (total %d)",
 		slit->client_count);
@@ -723,7 +836,18 @@ wm_slit_add_native_client(struct wm_slit *slit,
 		return NULL;
 	}
 
-	struct wm_slit_client *client = calloc(1, sizeof(*client));
+	/* Unmapped and mapped again: in the place it had */
+	struct wm_slit_client *client;
+	wl_list_for_each(client, &slit->clients, link) {
+		if (client->type != WM_SLIT_CLIENT_NATIVE ||
+		    client->xdg_toplevel != toplevel)
+			continue;
+		client->mapped = true;
+		wm_slit_reconfigure(slit);
+		return client;
+	}
+
+	client = calloc(1, sizeof(*client));
 	if (!client) {
 		return NULL;
 	}
@@ -782,11 +906,8 @@ wm_slit_add_native_client(struct wm_slit *slit,
 			slit_set_buffer_opacity, &opacity);
 	}
 
-	/* Save updated slitlist */
-	if (slit->server->config && slit->server->config->slitlist_file) {
-		slit_save_slitlist(slit,
-			slit->server->config->slitlist_file);
-	}
+	if (slit->server->config)
+		slit_save_slitlist(slit, slit->server->config->slitlist_file);
 
 	wlr_log(WLR_INFO, "slit: added native client '%s' (%dx%d, total %d)",
 		toplevel->app_id ? toplevel->app_id : "(null)",
@@ -809,8 +930,8 @@ wm_slit_remove_client(struct wm_slit_client *client)
 
 #ifdef WM_HAS_XWAYLAND
 	if (client->type == WM_SLIT_CLIENT_XWAYLAND) {
-		wl_list_remove(&client->map.link);
-		wl_list_remove(&client->unmap.link);
+		slit_client_unlisten(client);
+		wl_list_remove(&client->dissociate.link);
 		wl_list_remove(&client->destroy.link);
 		wl_list_remove(&client->configure.link);
 	}
@@ -822,19 +943,15 @@ wm_slit_remove_client(struct wm_slit_client *client)
 		wl_list_remove(&client->native_destroy.link);
 	}
 
-	if (client->scene_tree) {
+	/* A native client's tree is its view's, which destroys it (and has,
+	 * when this is because the window is gone) */
+	if (client->scene_tree && client->type != WM_SLIT_CLIENT_NATIVE) {
 		wlr_scene_node_destroy(&client->scene_tree->node);
 	}
 
 	wl_list_remove(&client->link);
 	slit->client_count--;
 	free(client);
-
-	/* Save updated slitlist */
-	if (slit->server->config && slit->server->config->slitlist_file) {
-		slit_save_slitlist(slit,
-			slit->server->config->slitlist_file);
-	}
 
 	wm_slit_reconfigure(slit);
 }
@@ -920,6 +1037,12 @@ wm_slit_reconfigure(struct wm_slit *slit)
 		}
 	}
 
+	/* Until the timer hides it, or the pointer's return shows it */
+	if (!slit->auto_hide)
+		slit->hidden = false;
+	if (has_clients)
+		slit_arm_hide(slit);
+
 	if (has_clients && !slit->hidden) {
 		wlr_scene_node_set_enabled(
 			&slit->scene_tree->node, true);
@@ -928,10 +1051,10 @@ wm_slit_reconfigure(struct wm_slit *slit)
 			&slit->scene_tree->node, false);
 	}
 
-	/* Windows make room for it (wm_slit_reserve) */
+	/* Windows make room for it (wm_slit_reserve), when it stays */
 	int bw2 = 2 * bw;
 	slit->reserved_space = 0;
-	if (has_clients && !slit->hidden && slit->server->config &&
+	if (has_clients && !slit->auto_hide && slit->server->config &&
 	    !slit->server->config->slit_max_over) {
 		bool vertical_edge = slit->placement == WM_SLIT_LEFT_TOP ||
 			slit->placement == WM_SLIT_LEFT_CENTER ||
@@ -1074,23 +1197,65 @@ wm_slit_toggle_hidden(struct wm_slit *slit)
 
 	slit->auto_hide = !slit->auto_hide;
 
-	if (slit->auto_hide) {
-		/* Start hide timer immediately */
-		if (slit->hide_timer) {
-			wl_event_source_timer_update(slit->hide_timer,
-				WM_SLIT_HIDE_DELAY_MS);
-		}
-		wlr_log(WLR_INFO, "%s", "slit auto-hide enabled");
-	} else {
-		/* Cancel hide timer and show slit */
-		if (slit->hide_timer) {
-			wl_event_source_timer_update(slit->hide_timer, 0);
-		}
+	wlr_log(WLR_INFO, "slit auto-hide %s",
+		slit->auto_hide ? "enabled" : "disabled");
+	/* Shows it, or has it hidden in a while */
+	wm_slit_reconfigure(slit);
+}
+
+/* The pointer is at the edge of the screen the slit is on, beside it */
+static bool
+slit_edge_at(struct wm_slit *slit, const struct wlr_box *box, double lx,
+	double ly)
+{
+	struct wm_output *output = get_slit_output(slit);
+	if (!output)
+		return false;
+	struct wlr_box ob;
+	wm_output_layout_box(output, &ob);
+	bool in_x = lx >= box->x && lx < box->x + box->width;
+	bool in_y = ly >= box->y && ly < box->y + box->height;
+	switch (slit->placement) {
+	case WM_SLIT_TOP_LEFT:
+	case WM_SLIT_TOP_CENTER:
+	case WM_SLIT_TOP_RIGHT:
+		return in_x && ly >= ob.y && ly < ob.y + 1;
+	case WM_SLIT_BOTTOM_LEFT:
+	case WM_SLIT_BOTTOM_CENTER:
+	case WM_SLIT_BOTTOM_RIGHT:
+		return in_x && ly >= ob.y + ob.height - 1 &&
+			ly < ob.y + ob.height;
+	case WM_SLIT_LEFT_TOP:
+	case WM_SLIT_LEFT_CENTER:
+	case WM_SLIT_LEFT_BOTTOM:
+		return in_y && lx >= ob.x && lx < ob.x + 1;
+	case WM_SLIT_RIGHT_TOP:
+	case WM_SLIT_RIGHT_CENTER:
+	case WM_SLIT_RIGHT_BOTTOM:
+		return in_y && lx >= ob.x + ob.width - 1 &&
+			lx < ob.x + ob.width;
+	}
+	return false;
+}
+
+void
+wm_slit_notify_pointer_motion(struct wm_slit *slit, double lx, double ly)
+{
+	if (!slit || !slit->auto_hide)
+		return;
+
+	int bw = slit->server->style ?
+		slit->server->style->slit_border_width : 0;
+	struct wlr_box box = { slit->x, slit->y, slit->width + 2 * bw,
+		slit->height + 2 * bw };
+	bool edge = slit_edge_at(slit, &box, lx, ly);
+	slit->pointer_in = edge || (!slit->hidden &&
+		lx >= box.x && lx < box.x + box.width &&
+		ly >= box.y && ly < box.y + box.height);
+	if (slit->hidden && edge) {
 		slit->hidden = false;
-		if (slit->scene_tree) {
-			wlr_scene_node_set_enabled(
-				&slit->scene_tree->node, true);
-		}
-		wlr_log(WLR_INFO, "%s", "slit auto-hide disabled");
+		wm_slit_reconfigure(slit);
+	} else {
+		slit_arm_hide(slit);
 	}
 }

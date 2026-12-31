@@ -177,6 +177,7 @@ struct wlr_xwayland_surface {
 	struct {
 		struct wl_signal destroy;
 		struct wl_signal request_configure;
+		struct wl_signal dissociate;
 	} events;
 };
 
@@ -267,6 +268,7 @@ struct wm_config {
 	int slit_direction;
 	int slit_layer;
 	int slit_on_head;
+	char *slit_on_output;
 	int slit_alpha;
 	bool slit_max_over;
 	char *slitlist_file;
@@ -444,14 +446,6 @@ wlr_scene_subsurface_tree_create(struct wlr_scene_tree *parent,
 	return wlr_scene_tree_create(parent);
 }
 
-static void
-wlr_output_effective_resolution(struct wlr_output *output,
-	int *width, int *height)
-{
-	*width = output->width;
-	*height = output->height;
-}
-
 /* --- output.c stand-ins --- */
 
 static void
@@ -476,6 +470,14 @@ wm_output_arrange(struct wm_output *output)
 	wm_output_layout_box(output, &usable);
 	wm_slit_reserve(g_arrange_slit, output, &usable);
 	output->usable_area = usable;
+}
+
+static struct wm_output *
+wm_output_by_name(struct wm_server *server, const char *name)
+{
+	/* no output of these tests has a name */
+	(void)server; (void)name;
+	return NULL;
 }
 
 static struct wm_output *
@@ -991,7 +993,7 @@ test_slit_load_slitlist_roundtrip(void)
 
 	/* Write test data */
 	const char *data = "AppAlpha\nAppBeta\nAppGamma\n";
-	write(fd, data, strlen(data));
+	assert(write(fd, data, strlen(data)) == (ssize_t)strlen(data));
 	close(fd);
 
 	/* Load the slitlist */
@@ -1025,7 +1027,7 @@ test_slit_load_slitlist_empty_lines(void)
 
 	/* Some empty lines mixed in */
 	const char *data = "AppA\n\nAppB\n\n\nAppC\n";
-	write(fd, data, strlen(data));
+	assert(write(fd, data, strlen(data)) == (ssize_t)strlen(data));
 	close(fd);
 
 	struct wm_slit slit;
@@ -1110,8 +1112,45 @@ test_slit_save_slitlist(void)
 	assert(strcmp(line, "DockApp2") == 0);
 
 	fclose(fp);
+	slit_free_slitlist(&slit);
 	unlink(tmppath);
 	printf("  PASS: slit_save_slitlist\n");
+}
+
+/* The names of dockapps that aren't running keep their places */
+static void
+test_slit_save_slitlist_keeps_absent(void)
+{
+	char tmppath[] = "/tmp/fluxland-test-slitlist-XXXXXX";
+	int fd = mkstemp(tmppath);
+	assert(fd >= 0);
+	assert(write(fd, "One\nTwo\nThree\nTwo\n", 18) == 18);
+	close(fd);
+
+	struct wm_slit slit;
+	memset(&slit, 0, sizeof(slit));
+	wl_list_init(&slit.clients);
+	slit_load_slitlist(&slit, tmppath);
+
+	struct wlr_xwayland_surface xs1 = {.class = "Two"};
+	struct wlr_xwayland_surface xs2 = {.class = "New"};
+	struct wm_slit_client c1 = {.slit = &slit, .xsurface = &xs1};
+	struct wm_slit_client c2 = {.slit = &slit, .xsurface = &xs2};
+	wl_list_insert(slit.clients.prev, &c1.link);
+	slit_save_slitlist(&slit, tmppath);
+	assert(slit.slitlist_count == 4);
+	wl_list_insert(slit.clients.prev, &c2.link);
+	slit_save_slitlist(&slit, tmppath);
+	slit_free_slitlist(&slit);
+
+	char text[64];
+	FILE *fp = fopen(tmppath, "r");
+	size_t n = fread(text, 1, sizeof(text) - 1, fp);
+	text[n] = '\0';
+	fclose(fp);
+	assert(strcmp(text, "One\nTwo\nNew\nThree\nTwo\n") == 0);
+	unlink(tmppath);
+	printf("  PASS: slit_save_slitlist_keeps_absent\n");
 }
 
 static void
@@ -1298,6 +1337,7 @@ test_slit_add_client_basic(void)
 	xs.class = "TestDock";
 	wl_signal_init(&xs.events.destroy);
 	wl_signal_init(&xs.events.request_configure);
+	wl_signal_init(&xs.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xs);
 	assert(client != NULL);
@@ -1345,12 +1385,14 @@ test_slit_add_remove_multiple_clients(void)
 	xs1.class = "Dock1";
 	wl_signal_init(&xs1.events.destroy);
 	wl_signal_init(&xs1.events.request_configure);
+	wl_signal_init(&xs1.events.dissociate);
 	xs2.surface = &ws2;
 	xs2.width = 32;
 	xs2.height = 32;
 	xs2.class = "Dock2";
 	wl_signal_init(&xs2.events.destroy);
 	wl_signal_init(&xs2.events.request_configure);
+	wl_signal_init(&xs2.events.dissociate);
 
 	struct wm_slit_client *c1 = wm_slit_add_client(slit, &xs1);
 	struct wm_slit_client *c2 = wm_slit_add_client(slit, &xs2);
@@ -1393,6 +1435,7 @@ test_slit_add_client_default_size(void)
 	xs.class = "ZeroSize";
 	wl_signal_init(&xs.events.destroy);
 	wl_signal_init(&xs.events.request_configure);
+	wl_signal_init(&xs.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xs);
 	assert(client != NULL);
@@ -1430,6 +1473,7 @@ test_slit_reconfigure_with_clients(void)
 	xs.class = "ReconfigApp";
 	wl_signal_init(&xs.events.destroy);
 	wl_signal_init(&xs.events.request_configure);
+	wl_signal_init(&xs.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xs);
 	assert(client != NULL);
@@ -1477,6 +1521,7 @@ test_slit_reconfigure_max_over_off(void)
 	xs.class = "MaxOverApp";
 	wl_signal_init(&xs.events.destroy);
 	wl_signal_init(&xs.events.request_configure);
+	wl_signal_init(&xs.events.dissociate);
 
 	/* Store original usable area before adding client */
 	int orig_width = test_output.usable_area.width;
@@ -1525,6 +1570,7 @@ test_slit_reconfigure_different_placements(void)
 	xs.class = "LeftApp";
 	wl_signal_init(&xs.events.destroy);
 	wl_signal_init(&xs.events.request_configure);
+	wl_signal_init(&xs.events.dissociate);
 
 	int orig_x = test_output.usable_area.x;
 
@@ -1970,6 +2016,7 @@ test_slit_reconfigure_max_over_left_placements(void)
 	xsurf.height = 64;
 	wl_signal_init(&xsurf.events.destroy);
 	wl_signal_init(&xsurf.events.request_configure);
+	wl_signal_init(&xsurf.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xsurf);
 	assert(client != NULL);
@@ -2172,6 +2219,7 @@ test_slit_client_map_basic(void)
 	xsurf.title = "test-dock";
 	wl_signal_init(&xsurf.events.destroy);
 	wl_signal_init(&xsurf.events.request_configure);
+	wl_signal_init(&xsurf.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xsurf);
 	assert(client != NULL);
@@ -2213,6 +2261,7 @@ test_slit_client_map_with_alpha(void)
 	xsurf.height = 64;
 	wl_signal_init(&xsurf.events.destroy);
 	wl_signal_init(&xsurf.events.request_configure);
+	wl_signal_init(&xsurf.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xsurf);
 	assert(client != NULL);
@@ -2255,6 +2304,7 @@ test_slit_client_unmap_basic(void)
 	xsurf.height = 32;
 	wl_signal_init(&xsurf.events.destroy);
 	wl_signal_init(&xsurf.events.request_configure);
+	wl_signal_init(&xsurf.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xsurf);
 	assert(client != NULL);
@@ -2279,6 +2329,86 @@ test_slit_client_unmap_basic(void)
 	printf("  PASS: slit_client_unmap_basic\n");
 }
 
+/* The X window is withdrawn, and mapped again with another wl_surface: the
+ * slit lets go of the first one, and has one client, not two */
+static void
+test_slit_client_withdrawn_and_back(void)
+{
+	reset_globals();
+	setup_test_server();
+	struct wm_slit *slit = wm_slit_create(&test_server);
+	g_arrange_slit = slit;
+
+	struct wlr_surface ws[2];
+	for (int i = 0; i < 2; i++) {
+		wl_signal_init(&ws[i].events.map);
+		wl_signal_init(&ws[i].events.unmap);
+	}
+	struct wlr_xwayland_surface xs = {
+		.surface = &ws[0], .width = 64, .height = 64,
+	};
+	wl_signal_init(&xs.events.destroy);
+	wl_signal_init(&xs.events.request_configure);
+	wl_signal_init(&xs.events.dissociate);
+
+	struct wm_slit_client *client = wm_slit_add_client(slit, &xs);
+	handle_slit_client_unmap(&client->unmap, NULL);
+	handle_slit_client_dissociate(&client->dissociate, NULL);
+	assert(!client->mapped);
+	assert(wl_list_empty(&ws[0].events.map.listener_list));
+	assert(wl_list_empty(&ws[0].events.unmap.listener_list));
+
+	xs.surface = &ws[1];
+	assert(wm_slit_add_client(slit, &xs) == client);
+	assert(client->mapped && slit->client_count == 1);
+	assert(!wl_list_empty(&ws[1].events.unmap.listener_list));
+
+	/* The window destroyed while withdrawn */
+	handle_slit_client_dissociate(&client->dissociate, NULL);
+	xs.surface = NULL;
+	wm_slit_remove_client(client);
+	assert(wl_list_empty(&ws[1].events.map.listener_list));
+
+	wm_slit_destroy(slit);
+	printf("  PASS: slit_client_withdrawn_and_back\n");
+}
+
+/* A docked Wayland window: its scene tree is its view's to destroy */
+static void
+test_slit_native_client(void)
+{
+	reset_globals();
+	setup_test_server();
+	struct wm_slit *slit = wm_slit_create(&test_server);
+	g_arrange_slit = slit;
+
+	struct wlr_surface ws;
+	wl_signal_init(&ws.events.commit);
+	wl_signal_init(&ws.events.unmap);
+	struct wlr_xdg_surface xdg = { .surface = &ws };
+	struct wlr_xdg_toplevel tl = { .base = &xdg };
+	wl_signal_init(&tl.events.destroy);
+	struct wlr_scene_tree tree = {0};
+
+	struct wm_slit_client *client =
+		wm_slit_add_native_client(slit, &tl, &tree);
+	assert(client && client->mapped && slit->client_count == 1);
+
+	/* Unmapped and mapped again: still one client */
+	handle_native_slit_client_unmap(&client->native_unmap, NULL);
+	assert(!client->mapped);
+	assert(wm_slit_add_native_client(slit, &tl, &tree) == client);
+	assert(client->mapped && slit->client_count == 1);
+
+	int destroyed = g_scene_node_destroy_count;
+	handle_native_slit_client_destroy(&client->native_destroy, NULL);
+	assert(slit->client_count == 0);
+	assert(g_scene_node_destroy_count == destroyed);
+
+	wm_slit_destroy(slit);
+	printf("  PASS: slit_native_client\n");
+}
+
 static void
 test_slit_client_destroy_basic(void)
 {
@@ -2301,6 +2431,7 @@ test_slit_client_destroy_basic(void)
 	xsurf.height = 64;
 	wl_signal_init(&xsurf.events.destroy);
 	wl_signal_init(&xsurf.events.request_configure);
+	wl_signal_init(&xsurf.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xsurf);
 	assert(client != NULL);
@@ -2336,6 +2467,7 @@ test_slit_client_configure_basic(void)
 	xsurf.height = 64;
 	wl_signal_init(&xsurf.events.destroy);
 	wl_signal_init(&xsurf.events.request_configure);
+	wl_signal_init(&xsurf.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xsurf);
 	assert(client != NULL);
@@ -2376,6 +2508,7 @@ test_slit_client_configure_while_mapped(void)
 	xsurf.height = 64;
 	wl_signal_init(&xsurf.events.destroy);
 	wl_signal_init(&xsurf.events.request_configure);
+	wl_signal_init(&xsurf.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xsurf);
 	assert(client != NULL);
@@ -2420,6 +2553,7 @@ test_slit_client_map_no_title(void)
 	xsurf.title = NULL; /* no title */
 	wl_signal_init(&xsurf.events.destroy);
 	wl_signal_init(&xsurf.events.request_configure);
+	wl_signal_init(&xsurf.events.dissociate);
 
 	struct wm_slit_client *client = wm_slit_add_client(slit, &xsurf);
 	assert(client != NULL);
@@ -2469,6 +2603,7 @@ main(void)
 	test_slit_load_slitlist_null_path();
 	test_slit_load_slitlist_nonexistent();
 	test_slit_save_slitlist();
+	test_slit_save_slitlist_keeps_absent();
 	test_slit_save_slitlist_null_path();
 
 	/* slit_apply_alpha */
@@ -2543,6 +2678,8 @@ main(void)
 	test_slit_client_map_basic();
 	test_slit_client_map_with_alpha();
 	test_slit_client_unmap_basic();
+	test_slit_client_withdrawn_and_back();
+	test_slit_native_client();
 	test_slit_client_destroy_basic();
 	test_slit_client_configure_basic();
 	test_slit_client_configure_while_mapped();

@@ -14,6 +14,7 @@
 #define WM_IPC_H
 
 #include <stdint.h>
+#include <sys/types.h>
 #include <time.h>
 #include <wayland-server-core.h>
 
@@ -46,6 +47,12 @@ struct wm_ipc_client {
 	char *read_buf;
 	size_t read_len;
 	size_t read_cap;
+	/* Output the socket would not take yet */
+	char *out_buf;
+	size_t out_len;
+	size_t out_cap;
+	bool closing;	/* sent its last command: goes once out_buf is sent */
+	bool dropped;	/* gets no more output, see ipc_client_drop() */
 };
 
 /* Rate limiting for high-frequency IPC event broadcasts */
@@ -55,14 +62,28 @@ struct ipc_event_throttle {
 	struct timespec last_sent;
 };
 
+/* An event held back by the rate limit. A newer one of the same kind (for
+ * titles, of the same window) takes its place. */
+struct ipc_pending_event {
+	struct ipc_pending_event *next;
+	enum wm_ipc_event event;
+	size_t key_len;	/* how much of json tells what it is about */
+	char *json;
+};
+
 struct wm_ipc_server {
 	struct wm_server *server;
 	int socket_fd;
 	char *socket_path;
+	/* The socket file we created (so destroy removes only that one) */
+	dev_t socket_dev;
+	ino_t socket_ino;
 	struct wl_event_source *event_source;
 	struct wl_list clients; /* wm_ipc_client.link */
 	int client_count;
 	struct ipc_event_throttle event_throttle[32]; /* one per event bit */
+	struct ipc_pending_event *pending; /* oldest first */
+	struct wl_event_source *pending_timer;
 };
 
 /* Initialize the IPC server. Creates the Unix socket and registers

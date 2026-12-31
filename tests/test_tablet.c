@@ -11,6 +11,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <assert.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -227,6 +228,7 @@ struct wlr_tablet_v2_tablet {
 
 struct wlr_tablet_v2_tablet_tool {
 	struct wlr_surface *focused_surface;
+	bool is_down;
 };
 
 struct wlr_tablet_v2_tablet_pad {
@@ -341,6 +343,7 @@ struct wlr_tablet_pad_strip_event {
 
 struct wm_view {
 	int id;
+	struct wl_list link;
 };
 
 struct wm_idle {
@@ -356,6 +359,7 @@ struct wm_server {
 	struct wlr_seat *seat;
 	struct wlr_output_layout *output_layout;
 	struct wlr_tablet_manager_v2 *tablet_manager;
+	struct wl_list views;
 	struct wl_list tablets;
 	struct wl_list tablet_pads;
 	struct wm_idle idle;
@@ -379,6 +383,8 @@ static int g_pad_v2_create_count;
 static int g_proximity_in_count;
 static int g_proximity_out_count;
 static int g_tool_motion_count;
+static double g_tool_motion_sx, g_tool_motion_sy;
+static double g_tool_tilt_x, g_tool_tilt_y;
 static int g_tool_down_count;
 static int g_tool_up_count;
 static int g_tool_button_count;
@@ -418,8 +424,11 @@ wlr_cursor_warp_absolute(struct wlr_cursor *cursor,
 	struct wlr_input_device *dev, double x, double y)
 {
 	(void)dev;
-	cursor->x = x * 1920;
-	cursor->y = y * 1080;
+	/* As wlroots: NAN keeps the coordinate */
+	if (!isnan(x))
+		cursor->x = x * 1920;
+	if (!isnan(y))
+		cursor->y = y * 1080;
 	g_cursor_warp_count++;
 }
 
@@ -543,8 +552,8 @@ wlr_send_tablet_v2_tablet_tool_motion(
 	double sx, double sy)
 {
 	(void)tool;
-	(void)sx;
-	(void)sy;
+	g_tool_motion_sx = sx;
+	g_tool_motion_sy = sy;
 	g_tool_motion_count++;
 }
 
@@ -552,7 +561,7 @@ static void
 wlr_send_tablet_v2_tablet_tool_down(
 	struct wlr_tablet_v2_tablet_tool *tool)
 {
-	(void)tool;
+	tool->is_down = true;
 	g_tool_down_count++;
 }
 
@@ -560,7 +569,7 @@ static void
 wlr_send_tablet_v2_tablet_tool_up(
 	struct wlr_tablet_v2_tablet_tool *tool)
 {
-	(void)tool;
+	tool->is_down = false;
 	g_tool_up_count++;
 }
 
@@ -599,8 +608,8 @@ wlr_send_tablet_v2_tablet_tool_tilt(
 	double tilt_x, double tilt_y)
 {
 	(void)tool;
-	(void)tilt_x;
-	(void)tilt_y;
+	g_tool_tilt_x = tilt_x;
+	g_tool_tilt_y = tilt_y;
 	g_tool_tilt_count++;
 }
 
@@ -727,12 +736,16 @@ reset_globals(void)
 	g_proximity_in_count = 0;
 	g_proximity_out_count = 0;
 	g_tool_motion_count = 0;
+	g_tool_motion_sx = 0;
+	g_tool_motion_sy = 0;
 	g_tool_down_count = 0;
 	g_tool_up_count = 0;
 	g_tool_button_count = 0;
 	g_tool_pressure_count = 0;
 	g_tool_distance_count = 0;
 	g_tool_tilt_count = 0;
+	g_tool_tilt_x = 0;
+	g_tool_tilt_y = 0;
 	g_tool_rotation_count = 0;
 	g_tool_slider_count = 0;
 	g_tool_wheel_count = 0;
@@ -786,6 +799,7 @@ test_tablet_tool_setup(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -827,6 +841,7 @@ test_tablet_pad_setup(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -840,7 +855,7 @@ test_tablet_pad_setup(void)
 	wl_signal_init(&pad.events.attach_tablet);
 
 	/* wlr_tablet_pad_from_input_device casts to wlr_tablet_pad */
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->type = WLR_INPUT_DEVICE_TABLET_PAD;
 	dev->name = "test-pad";
 	wl_signal_init(&dev->events.destroy);
@@ -901,6 +916,7 @@ test_tool_axis_warps_cursor(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -960,6 +976,7 @@ test_tool_axis_pressure(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1018,6 +1035,7 @@ test_tool_proximity_in(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1079,6 +1097,7 @@ test_tool_proximity_out(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1134,8 +1153,10 @@ test_tool_tip_down_focuses_view(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
+	wl_list_insert(&server.views, &view.link);
 
 	struct wlr_tablet wlr_tab = {0};
 	wlr_tab.base.type = WLR_INPUT_DEVICE_TABLET;
@@ -1177,6 +1198,13 @@ test_tool_tip_down_focuses_view(void)
 	assert(g_focus_view_count == 1);
 	assert(g_focus_view_last == &view);
 
+	/* On a panel: its node's data is no window */
+	int panel;
+	view_tree.node.data = &panel;
+	tip_listener->notify(tip_listener, &event);
+	assert(g_tool_down_count == 2);
+	assert(g_focus_view_count == 1);
+
 	wm_tablet_finish(&server);
 
 	printf("PASS: test_tool_tip_down_focuses_view\n");
@@ -1197,6 +1225,7 @@ test_tool_tip_up(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1246,6 +1275,7 @@ test_tool_button_pressed(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1292,6 +1322,7 @@ test_pad_button(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1304,7 +1335,7 @@ test_pad_button(void)
 	wl_signal_init(&pad.events.strip);
 	wl_signal_init(&pad.events.attach_tablet);
 
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->name = "pad";
 	wl_signal_init(&dev->events.destroy);
 
@@ -1340,6 +1371,7 @@ test_pad_ring(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1352,7 +1384,7 @@ test_pad_ring(void)
 	wl_signal_init(&pad.events.strip);
 	wl_signal_init(&pad.events.attach_tablet);
 
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->name = "pad";
 	wl_signal_init(&dev->events.destroy);
 
@@ -1389,6 +1421,7 @@ test_pad_strip(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1401,7 +1434,7 @@ test_pad_strip(void)
 	wl_signal_init(&pad.events.strip);
 	wl_signal_init(&pad.events.attach_tablet);
 
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->name = "pad";
 	wl_signal_init(&dev->events.destroy);
 
@@ -1438,6 +1471,7 @@ test_tablet_destroy_cleanup(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1475,6 +1509,7 @@ test_pad_destroy_cleanup(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1487,7 +1522,7 @@ test_pad_destroy_cleanup(void)
 	wl_signal_init(&pad.events.strip);
 	wl_signal_init(&pad.events.attach_tablet);
 
-	struct wlr_input_device *dev = (struct wlr_input_device *)&pad;
+	struct wlr_input_device *dev = (void *)&pad;
 	dev->name = "pad";
 	wl_signal_init(&dev->events.destroy);
 
@@ -1518,6 +1553,7 @@ test_tablet_finish_cleans_all(void)
 		.seat = &seat,
 		.tablet_manager = &mgr,
 	};
+	wl_list_init(&server.views);
 	wl_list_init(&server.tablets);
 	wl_list_init(&server.tablet_pads);
 
@@ -1552,6 +1588,140 @@ test_tablet_finish_cleans_all(void)
 	printf("PASS: test_tablet_finish_cleans_all\n");
 }
 
+/* A pen over one surface, for the stroke tests */
+struct pen {
+	struct wlr_surface surface;
+	struct wlr_scene_surface scene_surface;
+	struct wlr_scene_buffer buffer;
+	struct wlr_cursor cursor;
+	struct wlr_scene scene;
+	struct wlr_seat seat;
+	struct wlr_tablet_manager_v2 mgr;
+	struct wm_server server;
+	struct wlr_tablet tab;
+	struct wlr_tablet_tool tool;
+};
+
+static void
+pen_setup(struct pen *p)
+{
+	reset_globals();
+	memset(p, 0, sizeof(*p));
+	memset(&g_tool_v2, 0, sizeof(g_tool_v2));
+	p->scene_surface.surface = &p->surface;
+	p->buffer.node.type = WLR_SCENE_NODE_BUFFER;
+	p->server.cursor = &p->cursor;
+	p->server.scene = &p->scene;
+	p->server.seat = &p->seat;
+	p->server.tablet_manager = &p->mgr;
+	wl_list_init(&p->server.tablets);
+	wl_list_init(&p->server.tablet_pads);
+	p->tab.base.type = WLR_INPUT_DEVICE_TABLET;
+	p->tab.base.name = "stylus";
+	wl_signal_init(&p->tab.events.axis);
+	wl_signal_init(&p->tab.events.proximity);
+	wl_signal_init(&p->tab.events.tip);
+	wl_signal_init(&p->tab.events.button);
+	wl_signal_init(&p->tab.base.events.destroy);
+	wm_tablet_tool_setup(&p->server, &p->tab.base);
+	g_scene_node_at_result = &p->buffer.node;
+	g_scene_surface_result = &p->scene_surface;
+	g_surface_accepts_tablet = true;
+}
+
+static void
+pen_fire(struct wl_signal *signal, void *event)
+{
+	struct wl_listener *l =
+		wl_container_of(signal->listener_list.next, l, link);
+	l->notify(l, event);
+}
+
+static void
+pen_axis(struct pen *p, uint32_t axes, double x, double y,
+	double tilt_x, double tilt_y)
+{
+	/* As wlroots: an axis not in updated_axes is left at zero */
+	struct wlr_tablet_tool_axis_event event = {
+		.tablet = &p->tab, .tool = &p->tool, .updated_axes = axes,
+		.x = x, .y = y, .tilt_x = tilt_x, .tilt_y = tilt_y,
+	};
+	pen_fire(&p->tab.events.axis, &event);
+}
+
+static void
+pen_tip(struct pen *p, enum wlr_tablet_tool_tip_state state)
+{
+	struct wlr_tablet_tool_tip_event event = {
+		.tablet = &p->tab, .tool = &p->tool, .state = state,
+	};
+	pen_fire(&p->tab.events.tip, &event);
+}
+
+/* A level or upright stretch of a stroke changes one coordinate only */
+static void
+test_tool_axis_one_coordinate(void)
+{
+	struct pen p;
+	pen_setup(&p);
+
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y,
+		0.5, 0.5, 0, 0);
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_X, 0.75, 0, 0, 0);
+	assert(p.cursor.x == 1440 && p.cursor.y == 540);
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_Y, 0, 0.25, 0, 0);
+	assert(p.cursor.x == 1440 && p.cursor.y == 270);
+
+	wm_tablet_finish(&p.server);
+	printf("PASS: test_tool_axis_one_coordinate\n");
+}
+
+static void
+test_tool_axis_one_tilt(void)
+{
+	struct pen p;
+	pen_setup(&p);
+
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_TILT_X | WLR_TABLET_TOOL_AXIS_TILT_Y,
+		0, 0, 30, -20);
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_TILT_X, 0, 0, 31, 0);
+	assert(g_tool_tilt_x == 31 && g_tool_tilt_y == -20);
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_TILT_Y, 0, 0, 0, -21);
+	assert(g_tool_tilt_x == 31 && g_tool_tilt_y == -21);
+
+	wm_tablet_finish(&p.server);
+	printf("PASS: test_tool_axis_one_tilt\n");
+}
+
+/* A stroke stays with its surface until the tip lifts */
+static void
+test_tool_stroke_keeps_surface(void)
+{
+	struct pen p;
+	pen_setup(&p);
+
+	/* The surface's corner is at 860,440 */
+	g_scene_node_at_sx = 100;
+	g_scene_node_at_sy = 100;
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y,
+		0.5, 0.5, 0, 0);
+	pen_tip(&p, WLR_TABLET_TOOL_TIP_DOWN);
+
+	/* Off the surface with the tip down */
+	g_scene_node_at_result = NULL;
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_X, 0.25, 0, 0, 0);
+	assert(g_proximity_out_count == 0);
+	assert(g_tool_motion_sx == -380 && g_tool_motion_sy == 100);
+
+	/* Lifted, it leaves */
+	pen_tip(&p, WLR_TABLET_TOOL_TIP_UP);
+	pen_axis(&p, WLR_TABLET_TOOL_AXIS_X, 0.2, 0, 0, 0);
+	assert(g_proximity_out_count == 1);
+
+	wm_tablet_finish(&p.server);
+	printf("PASS: test_tool_stroke_keeps_surface\n");
+}
+
 /* --- main --- */
 
 int
@@ -1574,7 +1744,10 @@ main(void)
 	test_tablet_destroy_cleanup();
 	test_pad_destroy_cleanup();
 	test_tablet_finish_cleans_all();
+	test_tool_axis_one_coordinate();
+	test_tool_axis_one_tilt();
+	test_tool_stroke_keeps_surface();
 
-	printf("\nAll tablet tests passed! (17/17)\n");
+	printf("\nAll tablet tests passed! (20/20)\n");
 	return 0;
 }

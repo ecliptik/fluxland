@@ -43,12 +43,57 @@
 
 /* --- Helper: get primary output --- */
 
-/* The toolbar's head (session.screen0.toolbar.onhead, from 1) */
+/*
+ * The toolbar's output: the one SetToolbarHead chose while it is there and
+ * on, else its head (session.screen0.toolbar.onhead, from 1)
+ */
 static struct wm_output *
 toolbar_output(struct wm_server *server)
 {
+	if (server->toolbar_output_name) {
+		struct wm_output *output;
+		wl_list_for_each(output, &server->outputs, link) {
+			if (!strcmp(output->wlr_output->name,
+				    server->toolbar_output_name) &&
+			    wm_output_head_number(output) > 0)
+				return output;
+		}
+	}
+	/* toolbar.onoutput while that monitor is there, else toolbar.onhead */
+	struct wm_output *named = server->config ?
+		wm_output_by_name(server, server->config->toolbar_on_output) :
+		NULL;
+	if (named)
+		return named;
 	return wm_output_by_head(server,
 		server->config ? server->config->toolbar_on_head : 0);
+}
+
+/*
+ * The tray's icons are in a tree of their own beside the toolbar's (they
+ * stay upright on a turned one): kept over it, and shown when it is
+ */
+static void
+sync_systray(struct wm_toolbar *toolbar)
+{
+#ifdef WM_HAS_SYSTRAY
+	struct wm_systray *systray = toolbar->server->systray;
+	if (!systray || !systray->scene_tree || !toolbar->scene_tree)
+		return;
+	struct wlr_scene_node *node = &systray->scene_tree->node;
+	if (node->parent != toolbar->scene_tree->node.parent)
+		wlr_scene_node_reparent(node, toolbar->scene_tree->node.parent);
+	wlr_scene_node_place_above(node, &toolbar->scene_tree->node);
+	wlr_scene_node_set_enabled(node, toolbar->scene_tree->node.enabled);
+#endif
+}
+
+/* Show or hide the toolbar, the tray with it */
+static void
+set_scene_visible(struct wm_toolbar *toolbar, bool visible)
+{
+	wlr_scene_node_set_enabled(&toolbar->scene_tree->node, visible);
+	sync_systray(toolbar);
 }
 
 /* The scene layer for toolbar.layer (config.c's parse_dock_layer) */
@@ -65,6 +110,7 @@ apply_toolbar_layer(struct wm_toolbar *toolbar)
 	if (toolbar->scene_tree && parent &&
 	    toolbar->scene_tree->node.parent != parent)
 		wlr_scene_node_reparent(&toolbar->scene_tree->node, parent);
+	sync_systray(toolbar);
 }
 
 /* --- Turned toolbars --- */
@@ -214,6 +260,24 @@ parse_tool(struct wm_toolbar *toolbar, const char *name,
 		}
 	}
 	return false;
+}
+
+static void
+free_toolbar_tools(struct wm_toolbar *toolbar)
+{
+	for (int i = 0; i < toolbar->tool_count; i++) {
+		free(toolbar->tools[i].hit_boxes);
+		free(toolbar->tools[i].label);
+		free(toolbar->tools[i].commands);
+		free(toolbar->tools[i].button_name);
+	}
+	free(toolbar->tools);
+	toolbar->tools = NULL;
+	toolbar->tool_count = 0;
+	toolbar->iconbar_tool = NULL;
+	toolbar->clock_tool = NULL;
+	toolbar->ws_name_tool = NULL;
+	toolbar->pressed_tool = -1;
 }
 
 static void
@@ -603,7 +667,11 @@ draw_text(cairo_t *cr, const char *text, const struct wm_font *font,
 		tx = x + w - tw;
 	if (tx < x)
 		tx = x;
-	int ty = y + (h - th) / 2;
+	/*
+	 * The half pixel of an odd space goes above the text, as in Fluxbox
+	 * (its baseline is (h + ascent - descent) / 2 rounded up)
+	 */
+	int ty = y + (h - th + 1) / 2;
 	if (ty < y)
 		ty = y;
 	cairo_set_source_surface(cr, ts, tx, ty);
@@ -611,16 +679,12 @@ draw_text(cairo_t *cr, const char *text, const struct wm_font *font,
 	cairo_surface_destroy(ts);
 }
 
-/* A tool's frame drawn into the surface of what shows of it */
-static cairo_t *
-begin_tool(const struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool,
-	cairo_surface_t **surface, const struct wm_texture *tex,
+/* A tool's frame, and where its contents go */
+static void
+draw_tool_frame(cairo_t *cr, const struct wm_toolbar *toolbar,
+	const struct wm_toolbar_tool *tool, const struct wm_texture *tex,
 	const struct wm_tool_style *ts, int *cx, int *cy, int *cw, int *ch)
 {
-	*surface = new_surface(tool->width, tool->height);
-	if (!*surface)
-		return NULL;
-	cairo_t *cr = cairo_create(*surface);
 	/* Its part of the toolbar's texture first (bg_buf leaves it out) */
 	if (toolbar->bg_surface) {
 		cairo_set_source_surface(cr, toolbar->bg_surface, -tool->x,
@@ -633,6 +697,19 @@ begin_tool(const struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool,
 	*cy = tool->frame_y + tool->border;
 	*cw = tool->frame_width - 2 * tool->border;
 	*ch = tool->frame_height - 2 * tool->border;
+}
+
+/* A tool's frame drawn into the surface of what shows of it */
+static cairo_t *
+begin_tool(const struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool,
+	cairo_surface_t **surface, const struct wm_texture *tex,
+	const struct wm_tool_style *ts, int *cx, int *cy, int *cw, int *ch)
+{
+	*surface = new_surface(tool->width, tool->height);
+	if (!*surface)
+		return NULL;
+	cairo_t *cr = cairo_create(*surface);
+	draw_tool_frame(cr, toolbar, tool, tex, ts, cx, cy, cw, ch);
 	return cr;
 }
 
@@ -893,9 +970,13 @@ entry_title(struct wm_toolbar *toolbar, struct wm_iconbar_entry *entry,
  * places them, side by side with their borders shared and the outer
  * ones outside; Relative shares the width out, the other alignments
  * make them iconWidth wide.
+ *
+ * With only >= 0 just that entry is drawn again, in the picture of the
+ * last time: its title is all that has changed.
  */
 static struct wlr_buffer *
-render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
+render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool,
+	int only)
 {
 	struct wm_server *server = toolbar->server;
 	struct wm_style *style = server->style;
@@ -908,10 +989,31 @@ render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 	};
 	cairo_surface_t *surface;
 	int cx, cy, cw, ch;
-	cairo_t *cr = begin_tool(toolbar, tool, &surface, &style->toolbar_iconbar_empty,
-		&frame, &cx, &cy, &cw, &ch);
-	if (!cr)
-		return NULL;
+	cairo_t *cr;
+	if (only >= 0) {
+		surface = cairo_surface_reference(toolbar->ib_surface);
+		cr = cairo_create(surface);
+		/* Inside its border, which its neighbours share */
+		const struct wlr_box *box = &toolbar->ib_boxes[only];
+		cairo_rectangle(cr, box->x, tool->frame_y + tool->border,
+			box->width, tool->frame_height - 2 * tool->border);
+		cairo_clip(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		draw_tool_frame(cr, toolbar, tool,
+			&style->toolbar_iconbar_empty, &frame, &cx, &cy, &cw,
+			&ch);
+	} else {
+		cr = begin_tool(toolbar, tool, &surface,
+			&style->toolbar_iconbar_empty, &frame, &cx, &cy, &cw,
+			&ch);
+		if (!cr)
+			return NULL;
+		if (toolbar->ib_surface)
+			cairo_surface_destroy(toolbar->ib_surface);
+		toolbar->ib_surface = cairo_surface_reference(surface);
+	}
 
 	int count = toolbar->ib_count;
 	if (count == 0 || cw <= 0) {
@@ -926,7 +1028,7 @@ render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 			cairo_surface_destroy(surface);
 			return NULL;
 		}
-	} else {
+	} else if (only < 0) {
 		memset(toolbar->ib_boxes, 0, count * sizeof(struct wlr_box));
 	}
 
@@ -966,6 +1068,17 @@ render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 			&style->toolbar_iconbar_unfocused;
 		int w = maxw + (i < extra ? 1 : 0);
 		int ex = cx + next_x + bw;	/* inside the entry's border */
+		next_x += w + bw;
+		/* (A wider border than the first's reaches into the next) */
+		int tb = ts->border_width;
+		if (only >= 0 && i != only &&
+		    (ex - tb >= toolbar->ib_boxes[only].x +
+				toolbar->ib_boxes[only].width ||
+		     ex + w + tb <= toolbar->ib_boxes[only].x)) {
+			entry->truncated =
+				toolbar->ib_cached_entries[i].truncated;
+			continue;
+		}
 		draw_box(cr, &ts->texture, ts->border_width, &ts->border_color,
 			ex - ts->border_width, cy - ts->border_width,
 			w + 2 * ts->border_width, ch + 2 * ts->border_width);
@@ -999,7 +1112,6 @@ render_iconbar(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 			1.0f) > w - icon_w - pad;
 
 		toolbar->ib_boxes[i] = (struct wlr_box){ ex, 0, w, tool->height };
-		next_x += w + bw;
 	}
 	cairo_restore(cr);
 
@@ -1040,6 +1152,8 @@ render_clock(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 }
 
 /* --- Render a single tool --- */
+
+static void iconbar_snapshot_cache(struct wm_toolbar *toolbar);
 
 static void
 render_tool(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
@@ -1082,7 +1196,8 @@ render_tool(struct wm_toolbar *toolbar, struct wm_toolbar_tool *tool)
 		buf = render_workspace_name_tool(toolbar, tool);
 		break;
 	case WM_TOOL_ICONBAR:
-		buf = render_iconbar(toolbar, tool);
+		buf = render_iconbar(toolbar, tool, -1);
+		iconbar_snapshot_cache(toolbar);
 		break;
 	case WM_TOOL_CLOCK:
 		toolbar->cached_clock[0] = '\0'; /* force redraw */
@@ -1113,6 +1228,51 @@ set_buffer_opacity(struct wlr_scene_buffer *buffer, int sx, int sy,
 {
 	(void)sx; (void)sy;
 	wlr_scene_buffer_set_opacity(buffer, *(float *)data);
+}
+
+/* A frame around the tool with the keyboard focus, if one has it */
+static void
+draw_focus_indicator(struct wm_toolbar *toolbar)
+{
+	struct wm_server *server = toolbar->server;
+	int idx = wm_focus_nav_get_toolbar_index(server);
+	struct wm_toolbar_tool *tool = idx >= 0 && idx < toolbar->tool_count ?
+		&toolbar->tools[idx] : NULL;
+	int w = tool ? tool->width : 0, h = toolbar->height;
+	struct wlr_buffer *buf = NULL;
+	if (w > 4 && h > 4) {
+		cairo_surface_t *surface = new_surface(w, h);
+		if (surface) {
+			/* In the focused iconbar entry's colour */
+			uint32_t c = server->style->
+				toolbar_iconbar_focused.texture.color;
+			cairo_t *cr = cairo_create(surface);
+			cairo_set_source_rgba(cr, ((c >> 16) & 0xFF) / 255.0,
+				((c >> 8) & 0xFF) / 255.0, (c & 0xFF) / 255.0,
+				1.0);
+			cairo_set_line_width(cr, 2.0);
+			cairo_rectangle(cr, 1, 1, w - 2, h - 2);
+			cairo_stroke(cr);
+			cairo_destroy(cr);
+		}
+		buf = toolbar_buffer(toolbar, surface);
+	}
+	if (buf && !toolbar->focus_indicator)
+		toolbar->focus_indicator = wlr_scene_buffer_create(
+			toolbar->scene_tree, NULL);
+	if (toolbar->focus_indicator) {
+		struct wlr_scene_buffer *node = toolbar->focus_indicator;
+		if (buf) {
+			wlr_scene_buffer_set_buffer(node, buf);
+			place_buffer(toolbar, node, tool->x, 0, w, h);
+			wlr_scene_buffer_set_opacity(node, (server->config ?
+				server->config->toolbar_alpha : 255) / 255.0f);
+			wlr_scene_node_raise_to_top(&node->node);
+		}
+		wlr_scene_node_set_enabled(&node->node, buf != NULL);
+	}
+	if (buf)
+		wlr_buffer_drop(buf);
 }
 
 static void
@@ -1178,65 +1338,7 @@ toolbar_render(struct wm_toolbar *toolbar)
 	if (toolbar->systray_slot.type == WM_TOOL_SYSTRAY)
 		render_tool(toolbar, &toolbar->systray_slot);
 
-	/* Draw keyboard focus indicator if toolbar has focus */
-	int focus_idx = wm_focus_nav_get_toolbar_index(server);
-	if (focus_idx >= 0 && focus_idx < toolbar->tool_count) {
-		struct wm_toolbar_tool *focused_tool =
-			&toolbar->tools[focus_idx];
-		int fx = focused_tool->x;
-		int fw = focused_tool->width;
-		int fh = h;
-		if (fw > 4 && fh > 4) {
-			cairo_surface_t *focus_surf =
-				cairo_image_surface_create(
-					CAIRO_FORMAT_ARGB32, fw, fh);
-			cairo_t *cr = cairo_create(focus_surf);
-			/* High-contrast yellow border by default,
-			 * use focused iconbar color if available */
-			double fc_r = 1.0, fc_g = 1.0, fc_b = 0.0;
-			/* The focused iconbar entry's colour */
-			uint32_t fc =
-				style->toolbar_iconbar_focused.texture.color;
-			fc_r = ((fc >> 16) & 0xFF) / 255.0;
-			fc_g = ((fc >> 8) & 0xFF) / 255.0;
-			fc_b = (fc & 0xFF) / 255.0;
-			cairo_set_source_rgba(cr, fc_r, fc_g, fc_b, 1.0);
-			cairo_set_line_width(cr, 2.0);
-			cairo_rectangle(cr, 1, 1, fw - 2, fh - 2);
-			cairo_stroke(cr);
-			cairo_destroy(cr);
-
-			struct wlr_buffer *focus_buf =
-				toolbar_buffer(toolbar, focus_surf);
-			if (focus_buf) {
-				if (!toolbar->focus_indicator) {
-					toolbar->focus_indicator =
-						wlr_scene_buffer_create(
-							toolbar->scene_tree,
-							focus_buf);
-				} else {
-					wlr_scene_buffer_set_buffer(
-						toolbar->focus_indicator,
-						focus_buf);
-				}
-				if (toolbar->focus_indicator) {
-					place_buffer(toolbar,
-						toolbar->focus_indicator,
-						fx, 0, fw, fh);
-					wlr_scene_node_set_enabled(
-						&toolbar->focus_indicator->node,
-						true);
-					wlr_scene_node_raise_to_top(
-						&toolbar->focus_indicator->node);
-				}
-				wlr_buffer_drop(focus_buf);
-			}
-		}
-	} else if (toolbar->focus_indicator) {
-		/* No focus — hide the indicator */
-		wlr_scene_node_set_enabled(
-			&toolbar->focus_indicator->node, false);
-	}
+	draw_focus_indicator(toolbar);
 
 	/* toolbar.alpha (Toolbar::m_rc_alpha) */
 	float alpha = (server->config ? server->config->toolbar_alpha : 255) /
@@ -1270,7 +1372,7 @@ hide_timer_cb(void *data)
 
 	/* Hide toolbar */
 	toolbar->shown = false;
-	wlr_scene_node_set_enabled(&toolbar->scene_tree->node, false);
+	set_scene_visible(toolbar, false);
 
 	return 0;
 }
@@ -1301,6 +1403,16 @@ clock_timer_cb(void *data)
 	/* Re-arm timer */
 	wl_event_source_timer_update(toolbar->clock_timer, 1000);
 	return 0;
+}
+
+/* toolbar.tools of the init */
+static void
+parse_config_tools(struct wm_toolbar *toolbar)
+{
+	struct wm_config *config = toolbar->server->config;
+	parse_toolbar_tools(toolbar, config && config->toolbar_tools ?
+		config->toolbar_tools : "prevworkspace workspacename "
+			"nextworkspace iconbar clock");
 }
 
 /* --- Public API --- */
@@ -1365,16 +1477,7 @@ wm_toolbar_create(struct wm_server *server)
 		return NULL;
 	}
 
-	/* Parse toolbar tools from config */
-	const char *tools_str = NULL;
-	if (server->config && server->config->toolbar_tools) {
-		tools_str = server->config->toolbar_tools;
-	}
-	if (!tools_str) {
-		tools_str = "prevworkspace workspacename "
-			"nextworkspace iconbar clock";
-	}
-	parse_toolbar_tools(toolbar, tools_str);
+	parse_config_tools(toolbar);
 
 	/* Set visibility: hide if auto-hide is enabled */
 	bool initially_visible = toolbar->visible && toolbar->shown;
@@ -1424,16 +1527,11 @@ wm_toolbar_destroy(struct wm_toolbar *toolbar)
 		wlr_scene_node_destroy(&toolbar->scene_tree->node);
 	}
 
-	/* Free tool hit boxes */
-	for (int i = 0; i < toolbar->tool_count; i++) {
-		free(toolbar->tools[i].hit_boxes);
-		free(toolbar->tools[i].label);
-		free(toolbar->tools[i].commands);
-		free(toolbar->tools[i].button_name);
-	}
-	free(toolbar->tools);
+	free_toolbar_tools(toolbar);
 
 	free(toolbar->ib_boxes);
+	if (toolbar->ib_surface)
+		cairo_surface_destroy(toolbar->ib_surface);
 	free(toolbar->ib_entries);
 	if (toolbar->bg_surface)
 		cairo_surface_destroy(toolbar->bg_surface);
@@ -1464,36 +1562,75 @@ wm_toolbar_update_workspace(struct wm_toolbar *toolbar)
 	wm_toolbar_update_iconbar(toolbar);
 }
 
+void
+wm_toolbar_update_focus(struct wm_toolbar *toolbar)
+{
+	if (toolbar && toolbar->visible)
+		draw_focus_indicator(toolbar);
+}
+
+/* Entry i is as it was drawn, but for its title */
+static bool
+iconbar_entry_same(struct wm_toolbar *toolbar, int i)
+{
+	struct wm_iconbar_entry *cur = &toolbar->ib_entries[i];
+	struct wm_iconbar_entry *cached = &toolbar->ib_cached_entries[i];
+	return cur->view == cached->view && cur->focused == cached->focused &&
+		cur->iconified == cached->iconified &&
+		cur->icon == cached->icon;
+}
+
+/* Against the title as it was drawn (the view's own string is replaced when
+ * the title changes) */
+static bool
+iconbar_title_same(struct wm_toolbar *toolbar, int i)
+{
+	struct wm_view *view = toolbar->ib_entries[i].view;
+	const char *title = view ? view->title : NULL;
+	const char *cached = toolbar->ib_cached_titles ?
+		toolbar->ib_cached_titles[i] : NULL;
+	return title && cached ? strcmp(title, cached) == 0 : title == cached;
+}
+
 /* Check if iconbar entries match the cached state */
 static bool
 iconbar_entries_match_cache(struct wm_toolbar *toolbar)
 {
-	if (toolbar->ib_cached_count < 0) {
+	if (toolbar->ib_cached_count < 0 ||
+	    toolbar->ib_count != toolbar->ib_cached_count)
 		return false;
-	}
-	if (toolbar->ib_count != toolbar->ib_cached_count) {
-		return false;
-	}
 	for (int i = 0; i < toolbar->ib_count; i++) {
-		struct wm_iconbar_entry *cur = &toolbar->ib_entries[i];
-		struct wm_iconbar_entry *cached = &toolbar->ib_cached_entries[i];
-		if (cur->view != cached->view ||
-		    cur->focused != cached->focused ||
-		    cur->iconified != cached->iconified ||
-		    cur->icon != cached->icon) {
+		if (!iconbar_entry_same(toolbar, i) ||
+		    !iconbar_title_same(toolbar, i))
 			return false;
-		}
-		/* Against the title as it was drawn (the view's own string
-		 * is replaced when the title changes) */
-		const char *cur_title = cur->view ? cur->view->title : NULL;
-		const char *cached_title = toolbar->ib_cached_titles ?
-			toolbar->ib_cached_titles[i] : NULL;
-		if (!cur_title != !cached_title ||
-		    (cur_title && strcmp(cur_title, cached_title) != 0)) {
-			return false;
-		}
 	}
 	return true;
+}
+
+/* The one entry whose title is all that has changed since the iconbar was
+ * drawn; -1 if there is more to draw than that */
+static int
+iconbar_retitled(struct wm_toolbar *toolbar)
+{
+	struct wm_toolbar_tool *tool = toolbar->iconbar_tool;
+	if (!toolbar->ib_surface || !toolbar->ib_boxes ||
+	    toolbar->ib_count != toolbar->ib_cached_count ||
+	    cairo_image_surface_get_width(toolbar->ib_surface) !=
+			tool->width ||
+	    cairo_image_surface_get_height(toolbar->ib_surface) !=
+			tool->height)
+		return -1;
+	int found = -1;
+	for (int i = 0; i < toolbar->ib_count; i++) {
+		if (!iconbar_entry_same(toolbar, i))
+			return -1;
+		if (iconbar_title_same(toolbar, i))
+			continue;
+		if (found >= 0)
+			return -1;
+		found = i;
+	}
+	return found;
 }
 
 /* Snapshot current entries into the cache */
@@ -1540,11 +1677,19 @@ wm_toolbar_update_iconbar(struct wm_toolbar *toolbar)
 		/* Collect entries and check if anything changed */
 		collect_iconbar_entries(toolbar);
 		if (iconbar_entries_match_cache(toolbar)) {
+			/*
+			 * Collecting cleared what the last render found out
+			 * (which titles didn't fit, for the tooltip), and
+			 * nothing changed to render it again
+			 */
+			for (int i = 0; i < toolbar->ib_count; i++)
+				toolbar->ib_entries[i].truncated =
+					toolbar->ib_cached_entries[i].truncated;
 			return;
 		}
 
 		struct wlr_buffer *ib_buf = render_iconbar(toolbar,
-			toolbar->iconbar_tool);
+			toolbar->iconbar_tool, iconbar_retitled(toolbar));
 		wlr_scene_buffer_set_buffer(toolbar->iconbar_tool->buf,
 			ib_buf);
 		if (ib_buf) {
@@ -1553,6 +1698,59 @@ wm_toolbar_update_iconbar(struct wm_toolbar *toolbar)
 
 		iconbar_snapshot_cache(toolbar);
 	}
+}
+
+/* Make name (a head's connector, or NULL for none) the toolbar's choice */
+static bool
+set_toolbar_override(struct wm_server *server, const char *name)
+{
+	char *copy = name ? strdup(name) : NULL;
+	if (name && !copy)
+		return false;
+	free(server->toolbar_output_name);
+	server->toolbar_output_name = copy;
+	wm_toolbar_relayout(server->toolbar);
+	/* Windows make room for it where it is now */
+	wm_output_arrange_all(server);
+	return true;
+}
+
+bool
+wm_toolbar_set_head(struct wm_server *server, const char *argument)
+{
+	if (!server->toolbar)
+		return false;
+	while (argument && (*argument == ' ' || *argument == '\t'))
+		argument++;
+
+	int head;
+	if (!argument || !*argument)
+		return set_toolbar_override(server, NULL);
+	if (!safe_atoi(argument, &head))
+		return false;
+	/* 0: back to the toolbar's configured place */
+	if (head == 0)
+		return set_toolbar_override(server, NULL);
+	struct wm_output *output = wm_output_head(server, head);
+	if (!output)
+		return false;
+	/* Kept as the monitor, which the number is only a way to name */
+	return set_toolbar_override(server, output->wlr_output->name);
+}
+
+bool
+wm_toolbar_set_output(struct wm_server *server, const char *argument)
+{
+	if (!server->toolbar)
+		return false;
+	while (argument && (*argument == ' ' || *argument == '\t'))
+		argument++;
+	if (!argument || !*argument)
+		return set_toolbar_override(server, NULL);
+	struct wm_output *output = wm_output_by_name(server, argument);
+	if (!output)
+		return false;
+	return set_toolbar_override(server, output->wlr_output->name);
 }
 
 void
@@ -1574,6 +1772,11 @@ wm_toolbar_relayout(struct wm_toolbar *toolbar)
 
 	/* Re-read configuration values so reconfigure picks up changes */
 	if (config) {
+		/* The clock stops while hidden (clock_timer_cb) */
+		if (!toolbar->visible && config->toolbar_visible &&
+		    toolbar->clock_timer)
+			wl_event_source_timer_update(toolbar->clock_timer,
+				1000);
 		toolbar->visible = config->toolbar_visible;
 		toolbar->iconbar_mode = config->iconbar_mode;
 		set_iconbar_list(toolbar, config->iconbar_mode_spec);
@@ -1606,8 +1809,7 @@ wm_toolbar_relayout(struct wm_toolbar *toolbar)
 	/* Update scene visibility */
 	bool scene_visible = toolbar->visible &&
 		(!toolbar->auto_hide || toolbar->shown);
-	wlr_scene_node_set_enabled(&toolbar->scene_tree->node,
-		scene_visible);
+	set_scene_visible(toolbar, scene_visible);
 
 	struct wlr_box ob;
 	wm_output_layout_box(output, &ob);
@@ -1693,6 +1895,20 @@ wm_toolbar_relayout(struct wm_toolbar *toolbar)
 	struct wm_output *o;
 	wl_list_for_each(o, &toolbar->server->outputs, link)
 		wm_output_arrange(o);
+}
+
+void
+wm_toolbar_reconfigure(struct wm_toolbar *toolbar)
+{
+	if (!toolbar)
+		return;
+	for (int i = 0; i < toolbar->tool_count; i++) {
+		if (toolbar->tools[i].buf)
+			wlr_scene_node_destroy(&toolbar->tools[i].buf->node);
+	}
+	free_toolbar_tools(toolbar);
+	parse_config_tools(toolbar);
+	wm_toolbar_relayout(toolbar);
 }
 
 void
@@ -1939,14 +2155,12 @@ wm_toolbar_handle_button(struct wm_toolbar *toolbar,
 							(int)lx, (int)ly);
 					} else if (button != 272) {
 						/* nothing */
-					} else if (!view->scene_tree->node.enabled) {
-						deiconify_view(view);
 					} else if (view ==
-						   toolbar->server->focused_view) {
+						   toolbar->server->focused_view &&
+						   view->scene_tree->node.enabled) {
 						wm_view_minimize(view);
 					} else {
-						wm_focus_view(view, NULL);
-						wm_view_raise(view);
+						wm_view_present(view);
 					}
 					return true;
 				}
@@ -2083,7 +2297,7 @@ wm_toolbar_notify_pointer_motion(struct wm_toolbar *toolbar,
 	if (!toolbar->shown && in_trigger_zone) {
 		/* Show toolbar */
 		toolbar->shown = true;
-		wlr_scene_node_set_enabled(&toolbar->scene_tree->node, true);
+		set_scene_visible(toolbar, true);
 
 		toolbar_render(toolbar);
 
@@ -2157,8 +2371,6 @@ wm_toolbar_toggle_visible(struct wm_toolbar *toolbar)
 		toolbar->server->config->toolbar_visible = toolbar->visible;
 	}
 
-	wlr_scene_node_set_enabled(&toolbar->scene_tree->node,
-		toolbar->visible);
 	wm_toolbar_relayout(toolbar);
 
 	/* Restart clock timer when becoming visible (it stops when hidden) */

@@ -64,6 +64,8 @@ struct wm_slit_client {
 	struct wl_listener unmap;
 	struct wl_listener destroy;
 	struct wl_listener configure;
+	struct wl_listener dissociate;
+	bool listening; /* map and unmap are on xsurface->surface */
 #endif
 
 	/* Native Wayland client (XDG toplevel) */
@@ -109,6 +111,8 @@ struct wm_slit {
 
 	/* Auto-hide timer */
 	struct wl_event_source *hide_timer;
+	bool hide_pending; /* it is running */
+	bool pointer_in; /* the pointer is on it: it stays (auto_hide) */
 
 	/* Width/height taken from its edge of the usable area (0: none) */
 	int reserved_space;
@@ -157,6 +161,11 @@ void wm_slit_toggle_above(struct wm_slit *slit);
 
 /* Toggle slit auto-hide on/off */
 void wm_slit_toggle_hidden(struct wm_slit *slit);
+
+/* The pointer moved (layout coordinates): slit.autoHide shows the slit when
+ * it gets to its edge of the screen, and hides it after it leaves */
+void wm_slit_notify_pointer_motion(struct wm_slit *slit, double lx,
+	double ly);
 
 /* The pointer moved onto (or off) the slit: slit.autoRaise */
 void wm_slit_set_hovered(struct wm_slit *slit, bool hovered);

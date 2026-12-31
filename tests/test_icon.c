@@ -116,7 +116,7 @@ setup(void)
 	snprintf(d, sizeof(d), "%s/sys/pixmaps", root);
 	write_png(d, "ed.png", 16, 0.25);
 
-	char home[300], dirs[300];
+	char home[300], dirs[600];
 	snprintf(home, sizeof(home), "%s/home", root);
 	snprintf(dirs, sizeof(dirs), "%s/nothing:%s/sys", root, root);
 	setenv("XDG_DATA_HOME", home, 1);

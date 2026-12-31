@@ -10,12 +10,17 @@
 #define _GNU_SOURCE
 
 #include <assert.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -139,6 +144,34 @@ wl_event_source_remove(struct wl_event_source *source)
 	return 0;
 }
 
+static struct wl_event_source *
+wl_event_loop_add_timer(struct wl_event_loop *loop, int (*func)(void *data),
+	void *data)
+{
+	(void)func;
+	return wl_event_loop_add_fd(loop, -1, 0, NULL, data);
+}
+
+static int g_timer_ms;
+
+static int
+wl_event_source_timer_update(struct wl_event_source *source, int ms)
+{
+	(void)source;
+	g_timer_ms = ms;
+	return 0;
+}
+
+static uint32_t g_last_fd_mask;
+
+static int
+wl_event_source_fd_update(struct wl_event_source *source, uint32_t mask)
+{
+	(void)source;
+	g_last_fd_mask = mask;
+	return 0;
+}
+
 /* --- wlr_log no-op --- */
 #define wlr_log(verb, fmt, ...) ((void)0)
 #define WLR_ERROR 1
@@ -168,6 +201,13 @@ struct ipc_event_throttle {
 	struct timespec last_sent;
 };
 
+struct ipc_pending_event {
+	struct ipc_pending_event *next;
+	enum wm_ipc_event event;
+	size_t key_len;
+	char *json;
+};
+
 /* Forward declarations */
 struct wm_ipc_server;
 
@@ -180,16 +220,25 @@ struct wm_ipc_client {
 	char *read_buf;
 	size_t read_len;
 	size_t read_cap;
+	char *out_buf;
+	size_t out_len;
+	size_t out_cap;
+	bool closing;
+	bool dropped;
 };
 
 struct wm_ipc_server {
 	struct wm_server *server;
 	int socket_fd;
 	char *socket_path;
+	dev_t socket_dev;
+	ino_t socket_ino;
 	struct wl_event_source *event_source;
 	struct wl_list clients;
 	int client_count;
 	struct ipc_event_throttle event_throttle[32];
+	struct ipc_pending_event *pending;
+	struct wl_event_source *pending_timer;
 };
 
 /* --- Minimal wm_server type --- */
@@ -310,7 +359,8 @@ test_ipc_send_basic(void)
 	create_test_pipe();
 
 	const char *msg = "hello world";
-	bool ok = ipc_send(g_pipe_fds[1], msg, strlen(msg));
+	struct wm_ipc_client client = { .fd = g_pipe_fds[1] };
+	bool ok = ipc_send(&client, msg, strlen(msg));
 	assert(ok);
 
 	size_t len;
@@ -328,7 +378,8 @@ test_ipc_send_empty(void)
 {
 	create_test_pipe();
 
-	bool ok = ipc_send(g_pipe_fds[1], "", 0);
+	struct wm_ipc_client client = { .fd = g_pipe_fds[1] };
+	bool ok = ipc_send(&client, "", 0);
 	assert(ok);
 
 	size_t len;
@@ -343,7 +394,8 @@ test_ipc_send_empty(void)
 static void
 test_ipc_send_bad_fd(void)
 {
-	bool ok = ipc_send(-1, "test", 4);
+	struct wm_ipc_client client = { .fd = -1 };
+	bool ok = ipc_send(&client, "test", 4);
 	assert(!ok);
 
 	printf("  PASS: test_ipc_send_bad_fd\n");
@@ -695,7 +747,7 @@ test_handle_client_readable_lines(void)
 	client->fd = output_fd;
 
 	/* Call the handler with the readable fd */
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Both lines should have been processed */
 	assert(g_handle_command_count == 2);
@@ -750,7 +802,7 @@ test_handle_client_readable_partial(void)
 	ssize_t w = write(input_pipe[1], partial, strlen(partial));
 	assert(w == (ssize_t)strlen(partial));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* No complete line => no command processed */
 	assert(g_handle_command_count == 0);
@@ -762,7 +814,7 @@ test_handle_client_readable_partial(void)
 	w = write(input_pipe[1], rest, strlen(rest));
 	assert(w == (ssize_t)strlen(rest));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Now the complete line should have been processed */
 	assert(g_handle_command_count == 1);
@@ -795,7 +847,7 @@ test_handle_client_readable_hangup(void)
 		g_pipe_fds[1], 0);
 	assert(ipc.client_count == 1);
 
-	handle_client_readable(g_pipe_fds[1], WL_EVENT_HANGUP, client);
+	handle_client_event(g_pipe_fds[1], WL_EVENT_HANGUP, client);
 
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
@@ -803,6 +855,101 @@ test_handle_client_readable_hangup(void)
 	close(g_pipe_fds[0]);
 
 	printf("  PASS: test_handle_client_readable_hangup\n");
+}
+
+/* A client that sends its commands and closes at once has them run */
+static void
+test_commands_before_hangup_run(void)
+{
+	reset_globals();
+	int sv[2];
+	assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0);
+
+	struct wm_ipc_server ipc;
+	memset(&ipc, 0, sizeof(ipc));
+	ipc.server = &test_server;
+	wl_list_init(&ipc.clients);
+	struct wm_ipc_client *client = make_test_client(&ipc, sv[0], 0);
+
+	signal(SIGPIPE, SIG_IGN);
+	const char *cmds = "{\"command\":\"a\"}\n{\"command\":\"b\"}\n";
+	assert(write(sv[1], cmds, strlen(cmds)) == (ssize_t)strlen(cmds));
+	close(sv[1]);
+
+	uint32_t mask = WL_EVENT_READABLE | WL_EVENT_HANGUP;
+	handle_client_event(sv[0], mask, client);
+	assert(g_handle_command_count == 2);
+	assert(ipc.client_count == 1);
+	handle_client_event(sv[0], mask, client);
+	assert(ipc.client_count == 0);
+
+	printf("  PASS: test_commands_before_hangup_run\n");
+}
+
+static size_t
+drain(int fd)
+{
+	char buf[65536];
+	size_t total = 0;
+	ssize_t n;
+	while ((n = read(fd, buf, sizeof(buf))) > 0)
+		total += (size_t)n;
+	return total;
+}
+
+/* Output that does not fit in the socket waits, without blocking, and a
+ * client that only closed its sending side still gets all of it */
+static void
+test_output_is_queued(void)
+{
+	reset_globals();
+	int sv[2];
+	assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0);
+
+	struct wm_ipc_server ipc;
+	memset(&ipc, 0, sizeof(ipc));
+	ipc.server = &test_server;
+	wl_list_init(&ipc.clients);
+	struct wm_ipc_client *client = make_test_client(&ipc, sv[0], 0);
+
+	size_t len = 700 * 1024;
+	char *big = malloc(len);
+	assert(big);
+	memset(big, 'x', len);
+	assert(ipc_send(client, big, len));
+	assert(client->out_len > 0);
+	assert(g_last_fd_mask & WL_EVENT_WRITABLE);
+
+	shutdown(sv[1], SHUT_WR);
+	handle_client_event(sv[0], WL_EVENT_READABLE, client);
+	assert(ipc.client_count == 1);
+	assert(!(g_last_fd_mask & WL_EVENT_READABLE));
+
+	size_t got = 0;
+	for (int i = 0; i < 1000 && ipc.client_count; i++) {
+		got += drain(sv[1]);
+		handle_client_event(sv[0], WL_EVENT_WRITABLE, client);
+	}
+	got += drain(sv[1]);
+	assert(ipc.client_count == 0);
+	assert(got == len);
+
+	/* One that never reads is dropped at the limit */
+	close(sv[1]);
+	assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0);
+	client = make_test_client(&ipc, sv[0], WM_IPC_EVENT_WORKSPACE);
+	assert(ipc_send(client, big, len));
+	assert(ipc_send(client, big, len / 2));
+	assert(!ipc_send(client, big, len));
+	assert(client->dropped && client->subscribed_events == 0);
+	assert(ipc.client_count == 1);
+	handle_client_event(sv[0], WL_EVENT_READABLE | WL_EVENT_HANGUP,
+		client);
+	assert(ipc.client_count == 0);
+
+	close(sv[1]);
+	free(big);
+	printf("  PASS: test_output_is_queued\n");
 }
 
 /* Test 17: handle_client_readable buffer growth */
@@ -848,7 +995,7 @@ test_handle_client_readable_buffer_growth(void)
 	ssize_t w = write(input_pipe[1], data, strlen(data));
 	assert(w == (ssize_t)strlen(data));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Buffer should have grown */
 	assert(client->read_cap > 16);
@@ -891,7 +1038,8 @@ test_throttle_independent_events(void)
 	printf("  PASS: test_throttle_independent_events\n");
 }
 
-/* Test 19: broadcast is suppressed by throttling */
+/* Test 19: events that come too fast are held back; of those, the last on
+ * each subject is sent when the time is up, or before another event */
 static void
 test_broadcast_throttled(void)
 {
@@ -902,23 +1050,37 @@ test_broadcast_throttled(void)
 	memset(&ipc, 0, sizeof(ipc));
 	ipc.server = &test_server;
 	wl_list_init(&ipc.clients);
+	ipc.pending_timer = &g_stub_event_sources[g_stub_event_source_idx++];
+	g_timer_ms = 0;
 
 	struct wm_ipc_client *client = make_test_client(&ipc,
-		g_pipe_fds[1], WM_IPC_EVENT_WINDOW_FOCUS);
+		g_pipe_fds[1], WM_IPC_EVENT_WINDOW_FOCUS |
+		WM_IPC_EVENT_WINDOW_TITLE | WM_IPC_EVENT_WINDOW_CLOSE);
 
-	/* First broadcast goes through */
-	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS,
-		"{\"event\":\"focus1\"}");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS, "focus1");
+	assert(!ipc.pending);
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS, "focus2");
+	assert(ipc.pending && g_timer_ms == IPC_EVENT_THROTTLE_MS);
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS, "focus3");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_TITLE,
+		"{\"id\":1,\"title\":\"a\"}");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_TITLE,
+		"{\"id\":2,\"title\":\"b\"}");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_TITLE,
+		"{\"id\":1,\"title\":\"c\"}");
+	flush_pending_events(&ipc);
+	assert(!ipc.pending);
 
-	/* Immediate second broadcast should be throttled */
-	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS,
-		"{\"event\":\"focus2\"}");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_FOCUS, "focus4");
+	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WINDOW_CLOSE, "close");
+	assert(!ipc.pending);
 
 	size_t len;
 	char *got = read_pipe_contents(&len);
-	/* Only the first event should have been sent */
-	assert(strstr(got, "focus1") != NULL);
-	assert(strstr(got, "focus2") == NULL);
+	assert(strcmp(got, "focus1\nfocus3\n"
+		"{\"id\":2,\"title\":\"b\"}\n"
+		"{\"id\":1,\"title\":\"c\"}\n"
+		"focus4\nclose\n") == 0);
 	free(got);
 
 	wl_list_remove(&client->link);
@@ -1227,7 +1389,7 @@ test_handle_client_readable_error(void)
 		g_pipe_fds[1], 0);
 	assert(ipc.client_count == 1);
 
-	handle_client_readable(g_pipe_fds[1], WL_EVENT_ERROR, client);
+	handle_client_event(g_pipe_fds[1], WL_EVENT_ERROR, client);
 
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
@@ -1285,7 +1447,7 @@ test_handle_client_readable_overflow(void)
 	ssize_t w = write(input_pipe[1], data, strlen(data));
 	assert(w == (ssize_t)strlen(data));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Client should have been destroyed due to overflow */
 	assert(ipc.client_count == 0);
@@ -1376,6 +1538,9 @@ test_ipc_destroy_unlinks_socket(void)
 	ipc.server = &test_server;
 	ipc.socket_fd = -1;
 	ipc.socket_path = strdup(tmppath);
+	/* It is the file this server created */
+	ipc.socket_dev = st.st_dev;
+	ipc.socket_ino = st.st_ino;
 	ipc.event_source = NULL;
 	wl_list_init(&ipc.clients);
 
@@ -1552,9 +1717,162 @@ test_init_xdg_runtime_dir_not_dir(void)
 	printf("  PASS: test_init_xdg_runtime_dir_not_dir\n");
 }
 
-/* Test 37: broadcast destroys client when ipc_send fails */
+/* A listening Unix socket at path, like another compositor's IPC socket */
+static int
+make_listener(const char *path)
+{
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	assert(fd >= 0);
+	struct sockaddr_un addr = {0};
+	addr.sun_family = AF_UNIX;
+	assert(strlen(path) < sizeof(addr.sun_path));
+	strcpy(addr.sun_path, path);
+	assert(bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+	assert(listen(fd, 4) == 0);
+	return fd;
+}
+
+static bool
+can_connect(const char *path)
+{
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	assert(fd >= 0);
+	struct sockaddr_un addr = {0};
+	addr.sun_family = AF_UNIX;
+	strcpy(addr.sun_path, path);
+	bool ok = connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
+	close(fd);
+	return ok;
+}
+
+/* Where wm_ipc_init puts the socket for the server name "ipc-guard" */
 static void
-test_broadcast_destroys_client_on_send_failure(void)
+guard_path(char *buf, size_t size)
+{
+	snprintf(buf, size, "%s/fluxland.ipc-guard.sock",
+		getenv("XDG_RUNTIME_DIR"));
+}
+
+/*
+ * wm_ipc_init must never remove a live server's socket: with the default
+ * name that is the running compositor's control socket, and a test run (or
+ * a second compositor) shares its XDG_RUNTIME_DIR.
+ */
+static void
+test_init_keeps_live_socket(void)
+{
+	reset_globals();
+	char path[256];
+	guard_path(path, sizeof(path));
+	int live = make_listener(path);
+
+	test_server.socket = "ipc-guard";
+	struct wm_ipc_server ipc;
+	assert(wm_ipc_init(&ipc, &test_server) == -1);
+
+	/* Still there, and still the live server's */
+	assert(can_connect(path));
+
+	close(live);
+	unlink(path);
+	test_server.socket = "wayland-test";
+	printf("  PASS: test_init_keeps_live_socket\n");
+}
+
+/* A stale socket (its server is gone) is replaced as before */
+static void
+test_init_replaces_stale_socket(void)
+{
+	reset_globals();
+	char path[256];
+	guard_path(path, sizeof(path));
+	int old = make_listener(path);
+	close(old); /* the file stays, nobody listens */
+
+	test_server.socket = "ipc-guard";
+	struct wm_ipc_server ipc;
+	assert(wm_ipc_init(&ipc, &test_server) == 0);
+	assert(can_connect(path));
+	wm_ipc_destroy(&ipc);
+
+	struct stat st;
+	assert(stat(path, &st) != 0);
+	test_server.socket = "wayland-test";
+	printf("  PASS: test_init_replaces_stale_socket\n");
+}
+
+/* Something that is not a socket is left alone */
+static void
+test_init_keeps_non_socket(void)
+{
+	reset_globals();
+	char path[256];
+	guard_path(path, sizeof(path));
+	int fd = open(path, O_CREAT | O_WRONLY, 0600);
+	assert(fd >= 0);
+	close(fd);
+
+	test_server.socket = "ipc-guard";
+	struct wm_ipc_server ipc;
+	assert(wm_ipc_init(&ipc, &test_server) == -1);
+
+	struct stat st;
+	assert(stat(path, &st) == 0 && S_ISREG(st.st_mode));
+
+	unlink(path);
+	test_server.socket = "wayland-test";
+	printf("  PASS: test_init_keeps_non_socket\n");
+}
+
+/* destroy removes only the socket file it created */
+static void
+test_destroy_keeps_replaced_socket(void)
+{
+	reset_globals();
+	char path[256];
+	guard_path(path, sizeof(path));
+
+	test_server.socket = "ipc-guard";
+	struct wm_ipc_server ipc;
+	assert(wm_ipc_init(&ipc, &test_server) == 0);
+
+	/* Another server takes the path over while this one still runs */
+	unlink(path);
+	int other = make_listener(path);
+
+	wm_ipc_destroy(&ipc);
+	assert(can_connect(path));
+
+	close(other);
+	unlink(path);
+	test_server.socket = "wayland-test";
+	printf("  PASS: test_destroy_keeps_replaced_socket\n");
+}
+
+/* Remove a private test runtime dir and what the tests left in it */
+static void
+remove_runtime_dir(const char *dir)
+{
+	DIR *d = opendir(dir);
+	if (d) {
+		struct dirent *e;
+		while ((e = readdir(d)) != NULL) {
+			if (strcmp(e->d_name, ".") == 0 ||
+			    strcmp(e->d_name, "..") == 0)
+				continue;
+			char p[512];
+			snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+			unlink(p);
+		}
+		closedir(d);
+	}
+	rmdir(dir);
+}
+
+/* Test 37: broadcast drops a client that can't be written to, but leaves
+ * freeing it to its event source: a command of its may be running */
+static void
+test_broadcast_drops_client_on_send_failure(void)
 {
 	reset_globals();
 
@@ -1565,7 +1883,6 @@ test_broadcast_destroys_client_on_send_failure(void)
 
 	/*
 	 * Create a client with a bad fd (-1) so ipc_send fails.
-	 * The broadcast should destroy the client.
 	 */
 	struct wm_ipc_client *client = calloc(1, sizeof(*client));
 	assert(client != NULL);
@@ -1587,11 +1904,13 @@ test_broadcast_destroys_client_on_send_failure(void)
 	wm_ipc_broadcast_event(&ipc, WM_IPC_EVENT_WORKSPACE,
 		"{\"event\":\"workspace\"}");
 
-	/* Client should have been destroyed by broadcast due to send failure */
+	assert(ipc.client_count == 1);
+	assert(client->subscribed_events == 0);
+	handle_client_event(-1, WL_EVENT_HANGUP, client);
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
 
-	printf("  PASS: test_broadcast_destroys_client_on_send_failure\n");
+	printf("  PASS: test_broadcast_drops_client_on_send_failure\n");
 }
 
 /* Test 38: wm_ipc_destroy with event_source set */
@@ -1666,7 +1985,7 @@ test_handle_client_readable_cap_clamp(void)
 	ssize_t w = write(input_pipe[1], data, strlen(data));
 	assert(w == (ssize_t)strlen(data));
 
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 
 	/* Buffer should have grown to exactly IPC_READ_BUF_MAX (clamped) */
 	assert(client->read_cap == IPC_READ_BUF_MAX);
@@ -1690,7 +2009,8 @@ test_ipc_send_zero_length(void)
 {
 	create_test_pipe();
 
-	bool ok = ipc_send(g_pipe_fds[1], "ignored", 0);
+	struct wm_ipc_client client = { .fd = g_pipe_fds[1] };
+	bool ok = ipc_send(&client, "ignored", 0);
 	assert(ok);
 
 	size_t len;
@@ -1775,7 +2095,7 @@ test_handle_client_readable_eof(void)
 	close(input_pipe[1]);
 
 	assert(ipc.client_count == 1);
-	handle_client_readable(input_pipe[0], WL_EVENT_READABLE, client);
+	handle_client_event(input_pipe[0], WL_EVENT_READABLE, client);
 	assert(ipc.client_count == 0);
 	assert(wl_list_empty(&ipc.clients));
 
@@ -1789,6 +2109,19 @@ int
 main(void)
 {
 	printf("test_ipc_server:\n");
+
+	/*
+	 * Run in a private runtime dir.  Several tests start the IPC server
+	 * under its default name, which in the real XDG_RUNTIME_DIR is the
+	 * running compositor's control socket.
+	 */
+	char runtime[] = "/tmp/fluxland-ipc-test-XXXXXX";
+	if (!mkdtemp(runtime)) {
+		perror("mkdtemp");
+		return 1;
+	}
+	setenv("XDG_RUNTIME_DIR", runtime, 1);
+	unsetenv("WAYLAND_DISPLAY");
 
 	test_ipc_send_basic();
 	test_ipc_send_empty();
@@ -1806,6 +2139,8 @@ main(void)
 	test_handle_client_readable_lines();
 	test_handle_client_readable_partial();
 	test_handle_client_readable_hangup();
+	test_commands_before_hangup_run();
+	test_output_is_queued();
 	test_handle_client_readable_buffer_growth();
 	test_throttle_independent_events();
 	test_broadcast_throttled();
@@ -1827,13 +2162,18 @@ main(void)
 	test_init_null_server_socket();
 	test_init_null_display_fallback();
 	test_init_xdg_runtime_dir_not_dir();
-	test_broadcast_destroys_client_on_send_failure();
+	test_init_keeps_live_socket();
+	test_init_replaces_stale_socket();
+	test_init_keeps_non_socket();
+	test_destroy_keeps_replaced_socket();
+	test_broadcast_drops_client_on_send_failure();
 	test_ipc_destroy_with_event_source();
 	test_handle_client_readable_cap_clamp();
 	test_ipc_send_zero_length();
 	test_throttle_window_title();
 	test_throttle_focus_changed();
 
+	remove_runtime_dir(runtime);
 	printf("All ipc_server tests passed.\n");
 	return 0;
 }

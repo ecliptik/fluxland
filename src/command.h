@@ -67,6 +67,12 @@ struct wm_command {
 	struct wm_command *then_cmd;    /* If, ForEach/Map body, Delay body */
 	struct wm_command *else_cmd;    /* If */
 	int delay_us;                   /* Delay */
+	int repeat_rate;                /* Repeat: per second; 0, the default */
+
+	/* Being executed (how deep), and destroyed meanwhile: a binding can
+	 * run Reconfigure or BindKey, which free all the bindings */
+	int running;
+	bool destroyed;
 };
 
 /* Parse "Action [args]". Returns NULL for unknown or malformed commands. */
@@ -76,6 +82,7 @@ struct wm_command *wm_command_parse(const char *str);
 struct wm_command *wm_command_create(enum wm_action action,
 	const char *argument);
 
+/* Free it; if it is being executed, when that ends. */
 void wm_command_destroy(struct wm_command *cmd);
 
 /* Parse a condition expression, e.g. "Matches (title=foo)". */
@@ -86,6 +93,14 @@ void wm_condition_destroy(struct wm_condition *cond);
 /* Evaluate a condition against a window (NULL = no window). */
 bool wm_condition_evaluate(struct wm_server *server,
 	struct wm_condition *cond, struct wm_view *view);
+
+/*
+ * The window lists in the command and the ones nested in it can be read
+ * (NextWindow {groups} (workspace=[current])...). They are only parsed
+ * when the command runs; this finds a bad one before. Returns the first
+ * bad one's text, or NULL.
+ */
+const char *wm_command_bad_window_list(const struct wm_command *cmd);
 
 /* True if the command or any nested command is the given action. */
 bool wm_command_contains(const struct wm_command *cmd,

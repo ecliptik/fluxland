@@ -204,7 +204,6 @@ struct wlr_fractional_scale_manager_v1;
 struct wlr_cursor_shape_manager_v1;
 struct wlr_viewporter;
 struct wlr_single_pixel_buffer_manager_v1;
-struct wlr_gamma_control_manager_v1;
 struct wlr_data_control_manager_v1;
 struct wlr_presentation;
 struct wlr_virtual_keyboard_manager_v1;
@@ -356,6 +355,7 @@ enum wm_workspace_mode {
 
 struct wm_config {
 	int focus_policy;
+	int dpi;
 	bool show_window_position;
 	char *keys_file;
 	char *style_file;
@@ -400,7 +400,7 @@ struct wm_view {
 };
 
 /* Forward declares for pointer types */
-struct wm_style { int dummy; };
+struct wm_style { int dpi; };
 struct wm_menu { int dummy; };
 struct wm_toolbar { int dummy; };
 struct wm_slit { int dummy; };
@@ -409,7 +409,6 @@ struct wm_wallpaper { int dummy; };
 struct wm_ws_transition { int dummy; };
 struct wm_atspi_bridge { int dummy; };
 
-#define WM_XCURSOR_DEFAULT "left_ptr"
 #define WM_XCURSOR_SIZE 24
 #define WM_WLR_COMPOSITOR_VERSION 6
 
@@ -437,6 +436,7 @@ struct wm_server {
 	struct wlr_scene_tree *view_layer_normal;
 	struct wlr_scene_tree *view_layer_above;
 	struct wlr_scene_tree *xdg_popup_tree;
+	struct wlr_scene_tree *xwayland_override_tree;
 	struct wlr_scene_tree *layer_top;
 	struct wlr_scene_tree *layer_overlay;
 
@@ -568,8 +568,6 @@ struct wm_server {
 	struct wlr_viewporter *viewporter;
 	struct wlr_single_pixel_buffer_manager_v1 *single_pixel_buffer_mgr;
 
-	struct wlr_gamma_control_manager_v1 *gamma_control_mgr;
-	struct wl_listener gamma_set_gamma;
 
 	struct wlr_presentation *presentation;
 
@@ -617,6 +615,7 @@ struct wm_server {
 	struct wlr_linux_drm_syncobj_manager_v1 *syncobj_mgr;
 
 	struct wm_toolbar *toolbar;
+	char *toolbar_output_name;
 	struct wm_slit *slit;
 	struct wm_wallpaper *wallpaper;
 	bool style_background;
@@ -650,6 +649,8 @@ void wm_server_destroy(struct wm_server *server);
 /* --- Stub tracking globals --- */
 
 static int g_config_reload_count;
+static int g_reload_mode = -1; /* the workspaceMode a reload reads */
+static int g_mode_changed_count;
 static int g_ipc_broadcast_count;
 static int g_keybind_destroy_all_count;
 static int g_keybind_destroy_list_count;
@@ -674,15 +675,6 @@ static int g_scene_node_set_enabled_count;
 static int g_wl_event_source_remove_count;
 
 /* --- wlr scene stubs --- */
-
-static void
-wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled)
-{
-	if (node) {
-		node->enabled = enabled ? 1 : 0;
-	}
-	g_scene_node_set_enabled_count++;
-}
 
 static void
 wlr_scene_node_destroy(struct wlr_scene_node *node)
@@ -869,13 +861,6 @@ wlr_data_device_manager_create(struct wl_display *display)
 	(void)display;
 }
 
-static struct wlr_data_control_manager_v1 *
-wlr_data_control_manager_v1_create(struct wl_display *display)
-{
-	(void)display;
-	return NULL;
-}
-
 static bool g_scene_create_fail;
 
 static struct wlr_scene *
@@ -934,7 +919,7 @@ wlr_xcursor_manager_create(const char *name, uint32_t size)
 	(void)name; (void)size;
 	/* Return a non-NULL dummy */
 	static int dummy;
-	return (struct wlr_xcursor_manager *)&dummy;
+	return (void *)&dummy;
 }
 
 static void
@@ -946,11 +931,26 @@ wlr_xcursor_manager_destroy(struct wlr_xcursor_manager *mgr)
 /* --- fluxland module stubs --- */
 
 static void wm_render_cleanup(void) { }
+static int g_stub_dpi = 96;
+static int
+wm_dpi_resolve(int init_dpi, int style_dpi)
+{
+	return init_dpi > 0 ? init_dpi : style_dpi > 0 ? style_dpi : 96;
+}
+static bool
+wm_render_set_dpi(int dpi)
+{
+	bool changed = dpi != g_stub_dpi;
+	g_stub_dpi = dpi;
+	return changed;
+}
 
 static void config_reload(struct wm_config *config)
 {
 	(void)config;
 	g_config_reload_count++;
+	if (g_reload_mode >= 0)
+		config->workspace_mode = g_reload_mode;
 }
 
 static int wm_config_setup_files(const char *datadir)
@@ -964,9 +964,11 @@ static struct wm_config *config_create(void)
 	return c;
 }
 
+static bool g_config_loaded;
 static void config_load(struct wm_config *config, const char *path)
 {
 	(void)config; (void)path;
+	g_config_loaded = true;
 }
 
 static void config_destroy(struct wm_config *config)
@@ -1079,7 +1081,7 @@ static struct wm_menu *wm_menu_load(struct wm_server *server, const char *path)
 	g_menu_load_count++;
 	/* Return a non-NULL dummy */
 	static int dummy_menu;
-	return (struct wm_menu *)&dummy_menu;
+	return (void *)&dummy_menu;
 }
 
 static struct wm_menu *wm_menu_create_window_menu(struct wm_server *server)
@@ -1087,7 +1089,7 @@ static struct wm_menu *wm_menu_create_window_menu(struct wm_server *server)
 	(void)server;
 	g_menu_create_window_menu_count++;
 	static int dummy_wm;
-	return (struct wm_menu *)&dummy_wm;
+	return (void *)&dummy_wm;
 }
 
 static void wm_rules_init(struct wm_rules *rules)
@@ -1142,6 +1144,12 @@ static struct wm_toolbar *wm_toolbar_create(struct wm_server *server)
 	return &dummy;
 }
 
+static void wm_toolbar_reconfigure(struct wm_toolbar *toolbar)
+{
+	(void)toolbar;
+	g_toolbar_relayout_count++;
+}
+
 static void wm_toolbar_relayout(struct wm_toolbar *toolbar)
 {
 	(void)toolbar;
@@ -1172,6 +1180,13 @@ static void wm_slit_destroy(struct wm_slit *slit)
 	(void)slit;
 }
 
+static int g_refit_all_count;
+static void wm_view_refit_all(struct wm_server *server)
+{
+	(void)server;
+	g_refit_all_count++;
+}
+
 static void wm_decoration_update(struct wm_decoration *dec,
 	struct wm_style *style)
 {
@@ -1195,7 +1210,6 @@ static void wm_output_management_init(struct wm_server *s) { (void)s; }
 static void wm_output_management_finish(struct wm_server *s) { (void)s; }
 static void wm_screencopy_init(struct wm_server *s) { (void)s; }
 static void wm_gamma_control_init(struct wm_server *s) { (void)s; }
-static void wm_gamma_control_finish(struct wm_server *s) { (void)s; }
 static void wm_ext_workspace_init(struct wm_server *s) { (void)s; }
 static void wm_ext_workspace_finish(struct wm_server *s) { (void)s; }
 static void wm_ext_workspace_schedule(struct wm_server *s) { (void)s; }
@@ -1205,7 +1219,11 @@ static void wm_fractional_scale_init(struct wm_server *s) { (void)s; }
 static void wm_foreign_toplevel_init(struct wm_server *s) { (void)s; }
 static void wm_viewporter_init(struct wm_server *s) { (void)s; }
 static void wm_presentation_init(struct wm_server *s) { (void)s; }
-static void wm_input_init(struct wm_server *s) { (void)s; }
+static void wm_frame_pacing_init(struct wm_server *s) { (void)s; }
+/* The keymap is made in it, from session.xkb.* */
+static bool g_config_before_input;
+static void wm_input_init(struct wm_server *s)
+	{ g_config_before_input = s->config && g_config_loaded; }
 static void wm_input_finish(struct wm_server *s) { (void)s; }
 static void wm_protocols_init(struct wm_server *s) { (void)s; }
 static void wm_protocols_finish(struct wm_server *s) { (void)s; }
@@ -1221,6 +1239,10 @@ static void wm_drm_syncobj_init(struct wm_server *s) { (void)s; }
 static void wm_drm_syncobj_finish(struct wm_server *s) { (void)s; }
 static void wm_xwayland_init(struct wm_server *s) { (void)s; }
 static void wm_xwayland_finish(struct wm_server *s) { (void)s; }
+static void wm_xwayland_apply_resources(struct wm_server *s) { (void)s; }
+static void wm_eis_init(struct wm_server *s) { (void)s; }
+static void wm_xwayland_grab_init(struct wm_server *s) { (void)s; }
+static void wm_eis_finish(struct wm_server *s) { (void)s; }
 static struct wm_wallpaper *wm_wallpaper_create(struct wm_server *s) { (void)s; return NULL; }
 static void wm_wallpaper_destroy(struct wm_wallpaper *wp) { (void)wp; }
 static void wm_wallpaper_reload(struct wm_wallpaper *wp) { (void)wp; }
@@ -1260,6 +1282,14 @@ static void wm_workspaces_init(struct wm_server *server, int count)
 	}
 }
 
+static void
+wm_workspace_mode_changed(struct wm_server *server)
+{
+	(void)server;
+	g_mode_changed_count++;
+}
+
+
 static void wm_workspaces_finish(struct wm_server *server)
 {
 	struct wm_workspace *ws, *tmp;
@@ -1280,6 +1310,8 @@ static void
 reset_globals(void)
 {
 	g_config_reload_count = 0;
+	g_reload_mode = -1;
+	g_mode_changed_count = 0;
 	g_input_apply_config_count = 0;
 	g_ipc_broadcast_count = 0;
 	g_keybind_destroy_all_count = 0;
@@ -1536,8 +1568,8 @@ test_reconfigure_clears_chain_timeout(void)
 }
 
 /*
- * Test 8: wm_server_reconfigure with workspace_mode = PER_OUTPUT.
- * All workspace trees should be enabled.
+ * Test 8: a reload that reads another workspaceMode has the workspaces
+ * follow it, once.
  */
 static void
 test_reconfigure_per_output_mode(void)
@@ -1545,24 +1577,21 @@ test_reconfigure_per_output_mode(void)
 	reset_globals();
 	struct wm_server *server = make_test_server();
 	server->config = config_create();
-	server->config->workspace_mode = WM_WORKSPACE_PER_OUTPUT;
+	server->config->workspace_mode = WM_WORKSPACE_GLOBAL;
 	wm_workspaces_init(server, 3);
 
+	g_reload_mode = WM_WORKSPACE_PER_OUTPUT;
 	wm_server_reconfigure(server);
-
-	/* All workspace trees should be enabled */
-	struct wm_workspace *ws;
-	wl_list_for_each(ws, &server->workspaces, link) {
-		assert(ws->tree->node.enabled == 1);
-	}
+	assert(g_mode_changed_count == 1);
+	wm_server_reconfigure(server);
+	assert(g_mode_changed_count == 1);
 
 	destroy_test_server(server);
 	printf("  PASS: test_reconfigure_per_output_mode\n");
 }
 
 /*
- * Test 9: wm_server_reconfigure with workspace_mode = GLOBAL.
- * Only current workspace tree should be enabled.
+ * Test 9: the same mode leaves them alone.
  */
 static void
 test_reconfigure_global_mode(void)
@@ -1573,16 +1602,9 @@ test_reconfigure_global_mode(void)
 	server->config->workspace_mode = WM_WORKSPACE_GLOBAL;
 	wm_workspaces_init(server, 3);
 
+	g_reload_mode = WM_WORKSPACE_GLOBAL;
 	wm_server_reconfigure(server);
-
-	/* Only current workspace should be enabled */
-	struct wm_workspace *ws;
-	wl_list_for_each(ws, &server->workspaces, link) {
-		if (ws == server->current_workspace)
-			assert(ws->tree->node.enabled == 1);
-		else
-			assert(ws->tree->node.enabled == 0);
-	}
+	assert(g_mode_changed_count == 0);
 
 	destroy_test_server(server);
 	printf("  PASS: test_reconfigure_global_mode\n");
@@ -1764,8 +1786,10 @@ test_server_init_success(void)
 	struct wm_server server;
 	memset(&server, 0, sizeof(server));
 
+	g_config_loaded = g_config_before_input = false;
 	bool ok = wm_server_init(&server);
 	assert(ok == true);
+	assert(g_config_before_input);
 	assert(server.wl_display != NULL);
 	assert(server.backend != NULL);
 	assert(server.renderer != NULL);

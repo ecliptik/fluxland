@@ -24,6 +24,7 @@
 #include "layer_shell.h"
 #include "output.h"
 #include "view.h"
+#include "pseudo_transparency.h"
 #include "server.h"
 
 /*
@@ -132,12 +133,31 @@ wm_layer_shell_output_destroyed(struct wm_server *server,
 }
 
 /*
+ * The layer surface whose scene tree this is, or NULL: a layer's tree also
+ * holds fullscreen windows (whose data is their wm_view), popups, icons.
+ */
+static struct wlr_layer_surface_v1 *
+layer_surface_from_node(struct wm_server *server, struct wlr_scene_node *node)
+{
+	struct wm_layer_surface *ls;
+	wl_list_for_each(ls, &server->layer_surfaces, link) {
+		if (ls->scene && &ls->scene->tree->node == node)
+			return ls->layer_surface;
+	}
+	return NULL;
+}
+
+/*
  * Focus the topmost layer surface that wants keyboard interactivity.
  * Overlay and top layers are checked first (lock screens, panels).
  */
 bool
 wm_layer_shell_focus_if_requested(struct wm_server *server)
 {
+	/* The lock surface has the keyboard; asked again when unlocked */
+	if (wm_session_is_locked(server))
+		return false;
+
 	struct wlr_scene_tree *layers[] = {
 		server->layer_overlay,
 		server->layer_top,
@@ -146,19 +166,9 @@ wm_layer_shell_focus_if_requested(struct wm_server *server)
 	for (int i = 0; i < 2; i++) {
 		struct wlr_scene_node *node;
 		wl_list_for_each_reverse(node, &layers[i]->children, link) {
-			struct wlr_scene_tree *tree;
-			struct wlr_scene_layer_surface_v1 *scene_layer;
-
-			if (node->type != WLR_SCENE_NODE_TREE)
-				continue;
-			tree = wl_container_of(node, tree, node);
-			scene_layer = tree->node.data;
-			if (!scene_layer)
-				continue;
-
 			struct wlr_layer_surface_v1 *lsurface =
-				scene_layer->layer_surface;
-			if (!lsurface->surface->mapped)
+				layer_surface_from_node(server, node);
+			if (!lsurface || !lsurface->surface->mapped)
 				continue;
 
 			enum zwlr_layer_surface_v1_keyboard_interactivity ki =
@@ -200,15 +210,9 @@ wm_layer_shell_exclusive_surface(struct wm_server *server)
 	for (int i = 0; i < 2; i++) {
 		struct wlr_scene_node *node;
 		wl_list_for_each_reverse(node, &layers[i]->children, link) {
-			if (node->type != WLR_SCENE_NODE_TREE || !node->data)
-				continue;
-			struct wlr_scene_tree *tree =
-				wl_container_of(node, tree, node);
-			struct wlr_scene_layer_surface_v1 *scene_layer =
-				tree->node.data;
 			struct wlr_layer_surface_v1 *ls =
-				scene_layer->layer_surface;
-			if (ls->surface->mapped &&
+				layer_surface_from_node(server, node);
+			if (ls && ls->surface->mapped &&
 			    ls->current.keyboard_interactive ==
 			    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)
 				return ls->surface;
@@ -221,6 +225,8 @@ wm_layer_shell_exclusive_surface(struct wm_server *server)
 static void
 restore_window_focus(struct wm_server *server)
 {
+	if (wm_session_is_locked(server))
+		return;
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(server->seat);
 	struct wlr_surface *surface = server->focused_view ?
 		wm_view_surface(server->focused_view) : NULL;
@@ -239,7 +245,7 @@ void
 wm_layer_shell_focus_on_click(struct wm_server *server,
 	struct wlr_surface *surface)
 {
-	if (!surface)
+	if (!surface || wm_session_is_locked(server))
 		return;
 	struct wlr_layer_surface_v1 *ls =
 		wlr_layer_surface_v1_try_from_wlr_surface(
@@ -306,8 +312,22 @@ handle_layer_surface_commit(struct wl_listener *listener, void *data)
 				layer_surface->current.layer));
 	}
 
-	/* Re-arrange layers when state changes */
-	if (layer_surface->output) {
+	/*
+	 * Re-arrange layers when what decides the layout changes (size,
+	 * anchor, exclusive zone, margin, layer).  Not for every commit: an
+	 * arrangement configures the surface, and a client that draws again
+	 * on each configure (swaybg does) would commit, be configured, and
+	 * commit, without end.
+	 */
+	const uint32_t layout_fields =
+		WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE |
+		WLR_LAYER_SURFACE_V1_STATE_ANCHOR |
+		WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_ZONE |
+		WLR_LAYER_SURFACE_V1_STATE_MARGIN |
+		WLR_LAYER_SURFACE_V1_STATE_LAYER |
+		WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_EDGE;
+	if (layer_surface->output &&
+	    (layer_surface->current.committed & layout_fields)) {
 		struct wm_output *output = output_from_wlr(
 			ls->server, layer_surface->output);
 		if (output) {
@@ -317,6 +337,11 @@ handle_layer_surface_commit(struct wl_listener *listener, void *data)
 
 	/* Handle focus changes */
 	wm_layer_shell_focus_if_requested(ls->server);
+
+	/* A wallpaper drew something new: windows that show it do too */
+	if (layer_surface->current.layer ==
+	    ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND)
+		wm_pseudo_update_all(ls->server);
 }
 
 static void
@@ -339,6 +364,7 @@ handle_layer_surface_map(struct wl_listener *listener, void *data)
 
 	/* Check if this surface wants keyboard focus */
 	wm_layer_shell_focus_if_requested(ls->server);
+	wm_pseudo_update_all(ls->server);
 }
 
 static void
@@ -357,6 +383,7 @@ handle_layer_surface_unmap(struct wl_listener *listener, void *data)
 		if (output)
 			wm_output_arrange(output);
 	}
+	wm_pseudo_update_all(ls->server);
 
 	/* If this surface had keyboard focus, try to re-focus */
 	struct wlr_surface *focused =

@@ -90,17 +90,24 @@ struct wm_decoration {
 	struct wlr_scene_rect *sep_top;
 	struct wlr_scene_rect *sep_bottom;
 
-	/* Rounded border frame buffer (used when round corners active) */
-	struct wlr_scene_buffer *border_frame;
+	/* The corners of the border when some are round, between shorter
+	 * border rects: images only as large as a corner */
+	struct wlr_scene_tree *border_frame;
+	struct wlr_scene_buffer *border_corners[4];
 
-	/* Focus border overlay (accessibility highlight for focused windows) */
-	struct wlr_scene_buffer *focus_border_buf;
+	/* Focus border overlay (accessibility highlight for focused windows):
+	 * its top, bottom, left and right */
+	struct wlr_scene_tree *focus_border;
+	struct wlr_scene_rect *focus_border_sides[4];
 
 	/* Titlebar buttons */
 	struct wm_decor_button *buttons_left;
 	int buttons_left_count;
 	struct wm_decor_button *buttons_right;
 	int buttons_right_count;
+
+	/* A window of one size has no maximize button (Fluxbox's) */
+	bool fixed_size;
 
 	/* Decoration state */
 	bool focused;
@@ -148,10 +155,15 @@ struct wm_decoration *wm_decoration_create(struct wm_view *view,
 void wm_decoration_destroy(struct wm_decoration *decoration);
 
 /*
- * Full re-render of decorations (on style change, focus change, title change).
+ * Full re-render of decorations (on style change, focus change).
  * Uses the given style for rendering.
  */
 void wm_decoration_update(struct wm_decoration *decoration,
+	struct wm_style *style);
+
+/* Only the text of the titlebar and the tabs: a title has changed, and the
+ * rest of the frame is as it was (some programs change it all the time) */
+void wm_decoration_update_title(struct wm_decoration *decoration,
 	struct wm_style *style);
 
 /* Switch focused/unfocused textures */
@@ -172,6 +184,20 @@ void wm_decoration_configure_buttons(struct wm_decoration *decoration,
  */
 struct wm_decor_button *wm_decoration_button_at(
 	struct wm_decoration *decoration, double x, double y);
+
+/*
+ * session.screen0.gripMargin: whether (x, y), as in region_at, is outside
+ * the frame and near enough to a bottom corner to take its grip.
+ */
+bool wm_decoration_in_grip_margin(struct wm_decoration *decoration,
+	double x, double y);
+
+/*
+ * Whether the frame has a titlebar: its top border is then the titlebar's
+ * for the pointer (it is joined to it, and a window at the top of the screen
+ * is taken by its topmost pixel)
+ */
+bool wm_decoration_has_titlebar(struct wm_decoration *decoration);
 
 /*
  * Determine what region was clicked at (x, y) relative to the

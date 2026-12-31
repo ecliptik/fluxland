@@ -488,7 +488,31 @@ wm_input_config_apply(struct libinput_device *d, const char *name,
 	g_config_apply_name = name;
 }
 
+static bool
+wm_input_config_horizontal_scroll(struct libinput_device *d,
+	const char *name, const struct wm_input_rule *rules, int count)
+{
+	(void)d; (void)name; (void)rules; (void)count;
+	return false; /* turned off by a rule */
+}
+
+static int
+wm_input_config_tap_dropped(struct libinput_device *d, const char *name,
+	const struct wm_input_rule *rules, int count, uint32_t button)
+{
+	(void)d; (void)name; (void)rules; (void)count; (void)button;
+	return 1;
+}
+
+enum wm_cursor_mode {
+	WM_CURSOR_PASSTHROUGH = 0,
+	WM_CURSOR_MOVE,
+	WM_CURSOR_RESIZE,
+	WM_CURSOR_TABBING,
+};
+
 struct wm_server {
+	enum wm_cursor_mode cursor_mode;
 	struct wlr_backend *backend;
 	struct wlr_cursor *cursor;
 	struct wlr_seat *seat;
@@ -630,6 +654,29 @@ test_new_input_pointer(void)
 	g_is_libinput = false;
 
 	printf("PASS: test_new_input_pointer\n");
+}
+
+/* horizontalScroll: only rules for libinput devices turn it off */
+static void
+test_horizontal_scroll(void)
+{
+	struct wm_input_rule rule = {0};
+	struct wm_config config = {0};
+	struct wm_server server = {0};
+	struct wlr_input_device device = {0};
+
+	g_is_libinput = true;
+	assert(wm_input_horizontal_scroll(&server, &device)); /* no config */
+	server.config = &config;
+	assert(wm_input_horizontal_scroll(&server, &device)); /* no rules */
+	config.input_rules = &rule;
+	config.input_rule_count = 1;
+	assert(!wm_input_horizontal_scroll(&server, &device));
+	assert(wm_input_tap_dropped(&server, &device, 0x110) == 1);
+	g_is_libinput = false; /* a virtual pointer, say */
+	assert(wm_input_tap_dropped(&server, &device, 0x110) == 0);
+	assert(wm_input_horizontal_scroll(&server, &device));
+	printf("PASS: test_horizontal_scroll\n");
 }
 
 static void
@@ -839,6 +886,11 @@ test_request_cursor_focused_client(void)
 
 	assert(g_cursor_set_surface_count == 1);
 	assert(g_cursor_set_surface_last == &surface);
+
+	/* Not while a window is moved or resized: that has its own */
+	server.cursor_mode = WM_CURSOR_MOVE;
+	server.request_cursor.notify(&server.request_cursor, &event);
+	assert(g_cursor_set_surface_count == 1);
 
 	printf("PASS: test_request_cursor_focused_client\n");
 }
@@ -1219,6 +1271,7 @@ test_switch_events(void)
 int
 main(void)
 {
+	test_horizontal_scroll();
 	test_new_input_keyboard();
 	test_new_input_pointer();
 	test_new_input_touch();

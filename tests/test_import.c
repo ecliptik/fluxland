@@ -92,6 +92,14 @@ test_import(void)
 	put("fb/startup", "xsetroot -solid grey &\nconky &\nexec fluxbox\n");
 	put("fb/lastwallpaper", "wpsetters feh\n-t|/pics/a.png|s|:0.0\n");
 	put("fb/styles/s1", "window.title.focus: flat\n");
+	snprintf(dir, sizeof(dir), "%s/fb/scripts", root);
+	mkdir(dir, 0755);
+	put("fb/scripts/vol_up", "#!/bin/sh\n");
+	snprintf(dir, sizeof(dir), "%s/fb/scripts/vol_up", root);
+	assert(chmod(dir, 0755) == 0);
+	put("fb/scripts/notes", "text\n");
+	snprintf(dir, sizeof(dir), "%s/fb/scripts/notes", root);
+	assert(chmod(dir, 0644) == 0);
 
 	char src[512], dst[512];
 	snprintf(src, sizeof(src), "%s/fb", root);
@@ -123,6 +131,16 @@ test_import(void)
 
 	assert(strcmp(get("fl/lastwallpaper"), "/pics/a.png\nTile\n") == 0);
 	assert(strcmp(get("fl/styles/s1"), "window.title.focus: flat\n") == 0);
+
+	/* scripts/ too, what was executable still so; no directory made for
+	 * one Fluxbox's doesn't have */
+	assert(strcmp(get("fl/scripts/vol_up"), "#!/bin/sh\n") == 0);
+	snprintf(dir, sizeof(dir), "%s/fl/scripts/vol_up", root);
+	assert(stat(dir, &st) == 0 && (st.st_mode & S_IXUSR));
+	snprintf(dir, sizeof(dir), "%s/fl/scripts/notes", root);
+	assert(stat(dir, &st) == 0 && !(st.st_mode & 0111));
+	snprintf(dir, sizeof(dir), "%s/fl/pixmaps", root);
+	assert(stat(dir, &st) != 0);
 
 	/* A second time keeps what is there, --force replaces it */
 	put("fl/keys", "mine\n");

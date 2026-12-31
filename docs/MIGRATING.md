@@ -29,8 +29,8 @@ This makes `~/.config/fluxland` from your Fluxbox directory and prints
 every change it makes:
 
 - `init`, `keys`, `apps`, `menu`, `windowmenu`, `overlay`, `slitlist`,
-  and the `styles`, `backgrounds` and `pixmaps` directories are copied,
-  with paths into `~/.fluxbox` pointed at the new place.
+  and the `styles`, `backgrounds`, `pixmaps` and (if you have one)
+  `scripts` directories are copied, with paths into `~/.fluxbox` pointed at the new place.
 - A Fluxbox style that isn't installed any more points at fluxland's
   copy of it (fluxland ships the Fluxbox styles).
 - The `startup` script loses its `exec fluxbox` (fluxland runs it once
@@ -84,7 +84,7 @@ The manual pages have every key: `fluxland-init(5)`.
 | Fluxbox | fluxland |
 |---|---|
 | `fluxbox-remote 'command'` | `fluxland-ctl action 'command'` (any command line, `MacroCmd {...} {...}` too) |
-| `fbrun` | the `CommandDialog` command |
+| `fbrun`, `grun` | the `RunDialog` command (the `fluxland-run` window; `RunDialog --buttons` looks like gRun, whose `~/.consfile` goes in `~/.config/fluxland/consfile`; `CommandDialog` types fluxland commands instead) |
 | `wmctrl`, `xdotool` | `fluxland-ctl get_windows`, `fluxland-ctl -w ID action ...`; `wtype` to type |
 | `import`, `scrot` | `grim` (and `slurp` for a region) |
 | screen sharing | `xdg-desktop-portal-wlr`, which fluxland sets up |
